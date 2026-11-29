@@ -10,9 +10,10 @@ import { db, STORES } from '../db/indexed-db.js';
 import { generateUUID } from '../utils/geo.js';
 
 export const TILE_CACHE_NAME = 'sendamesh-map-tiles-v1';
-export const MAX_TILES_PER_BATCH = 600;
+export const MAX_TILES_PER_BATCH = 2000;
 const AVG_TILE_KB = 22;
-const CONCURRENCY = 4;
+const CONCURRENCY = 3;
+const PACING_MS = 60;
 
 export const TILE_PROVIDERS = {
   opentopomap: {
@@ -196,6 +197,7 @@ export async function downloadZone({
             }
             totalBytes += blob.size || 0;
             downloaded++;
+            await new Promise((r) => setTimeout(r, PACING_MS));
           } else {
             failed++;
           }

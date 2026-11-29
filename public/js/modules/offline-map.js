@@ -35,7 +35,7 @@ import {
 } from '../utils/geo.js';
 
 const ZOOM_PRESETS = {
-  regional: { label: 'Regional (z11–13)', min: 11, max: 13 },
+  regional: { label: 'Regional (z10–13)', min: 10, max: 13 },
   travesia: { label: 'Travesía (z11–14)', min: 11, max: 14 },
   cumbre: { label: 'Detalle cumbre (z12–15)', min: 12, max: 15 }
 };
@@ -253,6 +253,9 @@ export async function renderOfflineMap(container, { notify }) {
 
       <!-- Lienzo Leaflet (soporta modo pantalla completa) -->
       <div id="map-frame" class="map-frame card">
+        <button id="btn-map-fs-overlay" class="map-fs-trigger" title="Ver mapa en pantalla completa" aria-label="Pantalla completa">
+          ⛶ Pantalla completa
+        </button>
         <div class="map-floating-controls">
           <button id="btn-fs-gps" class="btn btn-sm btn-primary">📍 Mi GPS</button>
           <button id="btn-fs-exit" class="btn btn-sm btn-accent">✕ Salir pantalla completa</button>
@@ -552,8 +555,12 @@ export async function renderOfflineMap(container, { notify }) {
 
     if (overLimit) {
       limitWarnEl.hidden = false;
-      limitWarnEl.textContent = `⚠️ Supera el límite de ${MAX_TILES_PER_BATCH} tiles. Elegí un radio menor (ej. 5 o 10 km) o zoom Regional/Travesía.`;
+      limitWarnEl.textContent = `⚠️ Supera el límite de ${MAX_TILES_PER_BATCH} tiles. Elegí un radio menor o zoom Regional (z10–13) / Travesía (z11–14).`;
       btnDl.disabled = true;
+    } else if (tiles.length > 700) {
+      limitWarnEl.hidden = false;
+      limitWarnEl.textContent = `ℹ️ Descarga grande (${tiles.length} tiles, ~${mb} MB): se descargará con pausa suave y puede tardar 1–2 minutos.`;
+      btnDl.disabled = false;
     } else {
       limitWarnEl.hidden = true;
       btnDl.disabled = false;
@@ -563,15 +570,29 @@ export async function renderOfflineMap(container, { notify }) {
   map.on('moveend zoomend', updateEstimate);
   updateEstimate();
 
-  // Pantalla Completa universal (iOS/Android/PC)
+  // Pantalla Completa universal (CSS 100dvh para iOS + Fullscreen API nativa en PC/Android)
   const mapFrame = container.querySelector('#map-frame');
   const setFullscreen = (enable) => {
     mapFrame.classList.toggle('is-fullscreen', enable);
     document.body.classList.toggle('map-fullscreen-lock', enable);
-    setTimeout(() => map.invalidateSize(), 60);
+    if (enable && mapFrame.requestFullscreen && !document.fullscreenElement) {
+      mapFrame.requestFullscreen().catch(() => {});
+    } else if (!enable && document.fullscreenElement === mapFrame) {
+      document.exitFullscreen?.().catch(() => {});
+    }
+    setTimeout(() => map.invalidateSize(), 80);
   };
 
+  mapFrame.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement && mapFrame.classList.contains('is-fullscreen')) {
+      mapFrame.classList.remove('is-fullscreen');
+      document.body.classList.remove('map-fullscreen-lock');
+      setTimeout(() => map.invalidateSize(), 80);
+    }
+  });
+
   container.querySelector('#btn-map-fullscreen')?.addEventListener('click', () => setFullscreen(true));
+  container.querySelector('#btn-map-fs-overlay')?.addEventListener('click', () => setFullscreen(true));
   container.querySelector('#btn-fs-exit')?.addEventListener('click', () => setFullscreen(false));
   escHandler = (e) => {
     if (e.key === 'Escape' && mapFrame.classList.contains('is-fullscreen')) {

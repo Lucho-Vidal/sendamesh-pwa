@@ -163,15 +163,21 @@ test('gpx-parser.js: parsea tracks, waypoints, distancia y desnivel acumulado', 
   assert.equal(parsed.maxEle, 760);
 });
 
-import { boundsFromCenterRadiusKm } from '../public/js/services/offline-tiles.js';
+import { boundsFromCenterRadiusKm, MAX_TILES_PER_BATCH } from '../public/js/services/offline-tiles.js';
 import { summarizeChecklist, DEFAULT_PACK_ITEMS } from '../public/js/modules/logistics.js';
 
-test('offline-tiles.js: boundsFromCenterRadiusKm genera rectángulo simétrico válido', () => {
-  const b = boundsFromCenterRadiusKm(-49.3314, -72.8863, 10);
-  assert.ok(b.north > -49.3314 && b.south < -49.3314);
-  assert.ok(b.east > -72.8863 && b.west < -72.8863);
-  const tiles = getTilesInBounds(b, 11, 14);
-  assert.ok(tiles.length > 10 && tiles.length < 600, `Tiles en 10km z11-14: ${tiles.length}`);
+test('offline-tiles.js: boundsFromCenterRadiusKm soporta 10 km y 25 km dentro del límite', () => {
+  const b10 = boundsFromCenterRadiusKm(-49.3314, -72.8863, 10);
+  assert.ok(b10.north > -49.3314 && b10.south < -49.3314);
+  assert.ok(b10.east > -72.8863 && b10.west < -72.8863);
+  const tiles10 = getTilesInBounds(b10, 11, 14);
+  assert.ok(tiles10.length > 10 && tiles10.length <= MAX_TILES_PER_BATCH);
+
+  const b25 = boundsFromCenterRadiusKm(-49.3314, -72.8863, 25);
+  const tiles25Reg = getTilesInBounds(b25, 10, 13);
+  const tiles25Trav = getTilesInBounds(b25, 11, 14);
+  assert.ok(tiles25Reg.length <= MAX_TILES_PER_BATCH, `25km z10-13 excedió límite: ${tiles25Reg.length}`);
+  assert.ok(tiles25Trav.length <= MAX_TILES_PER_BATCH, `25km z11-14 excedió límite: ${tiles25Trav.length}`);
 });
 
 test('logistics.js: summarizeChecklist calcula progreso y peso total en kg', () => {

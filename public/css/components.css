@@ -909,6 +909,37 @@
 }
 
 /* Pantalla completa universal del Mapa */
+.map-frame {
+  position: relative;
+}
+
+.map-fs-trigger {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 450;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 7px 11px;
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: var(--shadow-md);
+}
+
+.map-fs-trigger:hover {
+  background: var(--primary);
+  color: #ffffff;
+  border-color: var(--primary);
+}
+
+.map-frame.is-fullscreen .map-fs-trigger {
+  display: none;
+}
+
 .map-fullscreen-lock {
   overflow: hidden;
 }
@@ -920,7 +951,7 @@
 .map-frame.is-fullscreen {
   position: fixed;
   inset: 0;
-  z-index: 80;
+  z-index: 9999;
   width: 100vw;
   height: 100dvh;
   border-radius: 0;
