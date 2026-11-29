@@ -33,6 +33,13 @@
       "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
     },
     {
+      "name": "Mapa Offline",
+      "short_name": "Mapa",
+      "description": "Mapa topográfico offline, tracks GPX y posición GPS",
+      "url": "/#map",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
       "name": "Radio VHF & Mesh",
       "short_name": "Radio",
       "description": "Repetidoras de emergencia y enlace LoRa Mesh",

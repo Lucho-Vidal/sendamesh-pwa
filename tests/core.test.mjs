@@ -118,3 +118,47 @@ test('sync-engine.js: backoff exponencial con tope de 5 minutos', () => {
   assert.equal(computeBackoffMs(2), 4000);
   assert.equal(computeBackoffMs(10), 5 * 60 * 1000);
 });
+
+import {
+  latLonToTile,
+  getTilesInBounds,
+  estimateDownloadSizeKB
+} from '../public/js/services/offline-tiles.js';
+import { parseGPX } from '../public/js/utils/gpx-parser.js';
+
+test('offline-tiles.js: conversión Slippy Map y cálculo de tiles en El Chaltén', () => {
+  const t = latLonToTile(-49.3314, -72.8863, 12);
+  assert.equal(t.z, 12);
+  assert.ok(t.x > 0 && t.x < 4096);
+  assert.ok(t.y > 0 && t.y < 4096);
+
+  const bounds = { north: -49.25, south: -49.38, east: -72.84, west: -73.02 };
+  const tiles = getTilesInBounds(bounds, 11, 13);
+  assert.ok(tiles.length > 5 && tiles.length < 100, `Tiles inesperados: ${tiles.length}`);
+  assert.ok(estimateDownloadSizeKB(tiles.length) > 0);
+});
+
+test('gpx-parser.js: parsea tracks, waypoints, distancia y desnivel acumulado', () => {
+  const sampleGpx = `<?xml version="1.0" encoding="UTF-8"?>
+  <gpx version="1.1">
+    <wpt lat="-49.3314" lon="-72.8863"><name>Inicio Chaltén</name><ele>410</ele></wpt>
+    <trk>
+      <name>Senda Fitz Roy Demo</name>
+      <trkseg>
+        <trkpt lat="-49.3314" lon="-72.8863"><ele>410</ele></trkpt>
+        <trkpt lat="-49.3100" lon="-72.9200"><ele>680</ele></trkpt>
+        <trkpt lat="-49.2761" lon="-72.9712"><ele>760</ele></trkpt>
+      </trkseg>
+    </trk>
+  </gpx>`;
+
+  const parsed = parseGPX(sampleGpx);
+  assert.equal(parsed.name, 'Senda Fitz Roy Demo');
+  assert.equal(parsed.points.length, 3);
+  assert.equal(parsed.waypoints.length, 1);
+  assert.ok(parsed.distanceKm > 7.5 && parsed.distanceKm < 9.5);
+  assert.equal(parsed.ascentM, 350);
+  assert.equal(parsed.descentM, 0);
+  assert.equal(parsed.minEle, 410);
+  assert.equal(parsed.maxEle, 760);
+});

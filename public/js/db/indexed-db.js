@@ -3,7 +3,7 @@
  */
 
 const DB_NAME = 'sendamesh_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 export const STORES = {
   TRAIL_REPORTS: 'trail_reports',
@@ -11,7 +11,9 @@ export const STORES = {
   EXPEDITION_PLANS: 'expedition_plans',
   COMMUNITY_FEEDBACK: 'community_feedback',
   SYNC_QUEUE: 'sync_queue',
-  APP_META: 'app_meta'
+  APP_META: 'app_meta',
+  GPX_TRACKS: 'gpx_tracks',
+  OFFLINE_ZONES: 'offline_zones'
 };
 
 let dbPromise = null;
@@ -46,6 +48,14 @@ export function openDB() {
       }
       if (!db.objectStoreNames.contains(STORES.APP_META)) {
         db.createObjectStore(STORES.APP_META, { keyPath: 'key' });
+      }
+      if (!db.objectStoreNames.contains(STORES.GPX_TRACKS)) {
+        const s = db.createObjectStore(STORES.GPX_TRACKS, { keyPath: 'id' });
+        s.createIndex('created_at', 'created_at', { unique: false });
+      }
+      if (!db.objectStoreNames.contains(STORES.OFFLINE_ZONES)) {
+        const s = db.createObjectStore(STORES.OFFLINE_ZONES, { keyPath: 'id' });
+        s.createIndex('created_at', 'created_at', { unique: false });
       }
     };
 

@@ -9,6 +9,7 @@ import { supabase } from './services/supabase-client.js';
 import { gpsManager } from './services/gps-manager.js';
 import { formatCoords } from './utils/geo.js';
 import { renderTrailReports } from './modules/trail-reports.js';
+import { renderOfflineMap } from './modules/offline-map.js';
 import { renderRadioDirectory } from './modules/radio-directory.js';
 import { renderDispatch } from './modules/dispatch.js';
 import { renderLogistics } from './modules/logistics.js';
@@ -16,6 +17,7 @@ import { renderCommunity } from './modules/community.js';
 
 const ROUTES = {
   trails: renderTrailReports,
+  map: renderOfflineMap,
   radio: renderRadioDirectory,
   dispatch: renderDispatch,
   logistics: renderLogistics,
@@ -530,7 +532,9 @@ async function boot() {
   window.addEventListener('sendamesh:sync-state', (e) => updateSyncBadge(e.detail));
   window.addEventListener('sendamesh:gps-updated', () => {
     updateGPSBadge();
-    if (currentRoute === 'trails' || currentRoute === 'radio') navigate(currentRoute);
+    if (currentRoute === 'trails' || currentRoute === 'radio' || currentRoute === 'map') {
+      navigate(currentRoute);
+    }
   });
   window.addEventListener('sendamesh:mesh-updated', () => {
     if (currentRoute === 'radio') navigate(currentRoute);
