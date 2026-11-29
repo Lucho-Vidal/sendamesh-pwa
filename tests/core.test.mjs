@@ -189,3 +189,68 @@ test('logistics.js: summarizeChecklist calcula progreso y peso total en kg', () 
   assert.equal(summary.checkedKg, 3.88);
   assert.equal(summary.byCategory.sleep.checked, 3);
 });
+
+import { computeTrackNavigation } from '../public/js/services/trail-navigator.js';
+import { getTilesAlongTrack } from '../public/js/services/offline-tiles.js';
+
+test('trail-navigator.js: calcula navegación en senda, progreso, próximo waypoint y alerta fuera de senda', () => {
+  const track = {
+    name: 'Senda Test',
+    distanceKm: 8.7,
+    points: [
+      [-49.3314, -72.8863, 410],
+      [-49.3100, -72.9200, 680],
+      [-49.2761, -72.9712, 760]
+    ],
+    waypoints: [
+      { lat: -49.2761, lon: -72.9712, name: 'Campamento Poincenot' }
+    ]
+  };
+
+  // Sobre el sendero (inicio)
+  const onTrail = computeTrackNavigation({ lat: -49.3314, lon: -72.8863 }, track);
+  assert.equal(onTrail.isOffTrail, false);
+  assert.equal(onTrail.offTrailMeters, 0);
+  assert.equal(onTrail.remainingAscentM, 350);
+  assert.equal(onTrail.nextWaypoint.name, 'Campamento Poincenot');
+
+  // Desviado ~200m al Este (> 45m -> dispara alerta)
+  const offTrail = computeTrackNavigation({ lat: -49.3314, lon: -72.8830 }, track);
+  assert.equal(offTrail.isOffTrail, true);
+  assert.ok(offTrail.offTrailMeters > 150);
+  assert.equal(offTrail.targetCardinal, 'O');
+});
+
+test('gpx-parser.js: extrae imágenes de Wikiloc (<link> y <desc><img>) y símbolo de waypoint', () => {
+  const wikilocGpx = `<?xml version="1.0" encoding="UTF-8"?>
+  <gpx version="1.1">
+    <wpt lat="-49.2761" lon="-72.9712">
+      <name>Vertiente Poincenot</name>
+      <ele>760</ele>
+      <sym>Water</sym>
+      <desc><![CDATA[Agua limpia <img src="https://s1.wklcdn.com/image_1.jpg" />]]></desc>
+      <link href="https://s1.wklcdn.com/image_2.jpg"><type>image/jpeg</type></link>
+    </wpt>
+    <trk><name>Ruta Wikiloc</name><trkseg><trkpt lat="-49.3314" lon="-72.8863"><ele>410</ele></trkpt></trkseg></trk>
+  </gpx>`;
+
+  const parsed = parseGPX(wikilocGpx);
+  assert.equal(parsed.waypoints.length, 1);
+  assert.equal(parsed.waypoints[0].sym, 'Water');
+  assert.ok(parsed.waypoints[0].desc.includes('Agua limpia'));
+  assert.deepEqual(parsed.waypoints[0].images, [
+    'https://s1.wklcdn.com/image_1.jpg',
+    'https://s1.wklcdn.com/image_2.jpg'
+  ]);
+});
+
+test('offline-tiles.js: límite 4000 tiles y corredor a lo largo del track usa menos tiles que cuadrado', () => {
+  assert.equal(MAX_TILES_PER_BATCH, 4000);
+  const pts = [
+    [-49.3314, -72.8863, 410],
+    [-49.3100, -72.9200, 680],
+    [-49.2761, -72.9712, 760]
+  ];
+  const corridorTiles = getTilesAlongTrack(pts, 1.5, 11, 14);
+  assert.ok(corridorTiles.length > 5 && corridorTiles.length < 300, `Corredor inesperado: ${corridorTiles.length}`);
+});

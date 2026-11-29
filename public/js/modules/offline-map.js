@@ -8,17 +8,22 @@
  */
 
 import { db, STORES } from '../db/indexed-db.js';
+import { syncEngine } from '../db/sync-engine.js';
+import { supabase } from '../services/supabase-client.js';
 import { gpsManager } from '../services/gps-manager.js';
+import { compass, computeTrackNavigation } from '../services/trail-navigator.js';
 import {
   TILE_PROVIDERS,
   MAX_TILES_PER_BATCH,
   OFFLINE_TILE_DATA_URL,
   boundsFromCenterRadiusKm,
   getTilesInBounds,
+  getTilesAlongTrack,
   estimateDownloadSizeKB,
   getTileBlob,
   saveTileBlob,
   downloadZone,
+  downloadTrackCorridor,
   getTileCacheStats,
   clearTileCache,
   exportOfflinePack,
@@ -31,7 +36,10 @@ import {
   extractLatLon,
   formatCoords,
   formatDistance,
-  haversineKm
+  generateUUID,
+  haversineKm,
+  toEWKTPoint,
+  toGeoJSONPoint
 } from '../utils/geo.js';
 
 const ZOOM_PRESETS = {
@@ -67,6 +75,20 @@ let lastViewCenter = null;
 let lastViewZoom = 12;
 let pendingMapFocus = null;
 let escHandler = null;
+let activeNavTrackId = null;
+let compassListener = null;
+let lastOffTrailVibe = 0;
+
+function waypointSymbolToEmoji(sym = '', name = '') {
+  const s = `${sym} ${name}`.toLowerCase();
+  if (s.includes('water') || s.includes('agua') || s.includes('arroyo') || s.includes('vertiente')) return '💧';
+  if (s.includes('camp') || s.includes('carpa') || s.includes('vivac')) return '⛺';
+  if (s.includes('summit') || s.includes('peak') || s.includes('cumbre') || s.includes('cerro')) return '⛰️';
+  if (s.includes('shelter') || s.includes('refugio')) return '🛖';
+  if (s.includes('photo') || s.includes('scenic') || s.includes('mirador') || s.includes('foto')) return '📷';
+  if (s.includes('danger') || s.includes('peligro') || s.includes('hielo')) return '⚠️';
+  return '📍';
+}
 
 /**
  * Permite a otros módulos (ej. Novedades de Sendero) pedir que el mapa se centre en un punto/reporte.
@@ -165,6 +187,10 @@ export async function renderOfflineMap(container, { notify }) {
     window.removeEventListener('keydown', escHandler);
     escHandler = null;
   }
+  if (compassListener) {
+    window.removeEventListener('sendamesh:compass-updated', compassListener);
+    compassListener = null;
+  }
   document.body.classList.remove('map-fullscreen-lock');
 
   if (mapInstance) {
@@ -251,7 +277,7 @@ export async function renderOfflineMap(container, { notify }) {
         </span>
       </div>
 
-      <!-- Lienzo Leaflet (soporta modo pantalla completa) -->
+      <!-- Lienzo Leaflet (soporta modo pantalla completa + HUD Waze) -->
       <div id="map-frame" class="map-frame card">
         <button id="btn-map-fs-overlay" class="map-fs-trigger" title="Ver mapa en pantalla completa" aria-label="Pantalla completa">
           ⛶ Pantalla completa
@@ -260,6 +286,7 @@ export async function renderOfflineMap(container, { notify }) {
           <button id="btn-fs-gps" class="btn btn-sm btn-primary">📍 Mi GPS</button>
           <button id="btn-fs-exit" class="btn btn-sm btn-accent">✕ Salir pantalla completa</button>
         </div>
+        <div id="waze-nav-hud" class="waze-nav-hud" hidden></div>
         <div id="sendamesh-leaflet-map" class="leaflet-canvas" aria-label="Mapa topográfico interactivo"></div>
         <div class="map-statusbar mono small">
           <span id="map-cursor-info">Tocá cualquier punto del mapa para medir distancia y rumbo desde tu GPS</span>
@@ -367,17 +394,17 @@ export async function renderOfflineMap(container, { notify }) {
           }
         </div>
 
-        <!-- Panel Importador de Tracks .GPX Offline -->
+        <!-- Panel Importador de Tracks .GPX Offline + Navegación estilo Waze -->
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">🧵 Tracks .GPX Offline</h2>
+            <h2 class="card-title">🧵 Tracks .GPX Offline (Modo Waze)</h2>
             <label class="btn btn-sm btn-accent" style="cursor:pointer">
               + Importar .GPX
               <input id="gpx-file-input" type="file" accept=".gpx,application/gpx+xml,text/xml" hidden />
             </label>
           </div>
           <p class="muted small">
-            Un archivo <code>.gpx</code> dibuja la ruta exacta del sendero sobre el mapa y calcula distancia + desnivel. Podés bajarlos gratis de <strong>Wikiloc</strong> o <strong>Waymarked Trails</strong> y cargarlos aquí.
+            Cargá un <code>.gpx</code> (ej. de <strong>Wikiloc</strong> con fotos y waypoints), tocá <strong>▶ Navegar</strong> para seguirlo con brújula y alerta de desvío, o <strong>⬇️ Corredor</strong> para bajar el mapa en detalle cumbre solo a lo largo de la senda.
           </p>
 
           <div class="node-list">
@@ -386,27 +413,43 @@ export async function renderOfflineMap(container, { notify }) {
                 ? `<div class="empty-state small">Todavía no cargaste ningún track <code>.gpx</code>.</div>`
                 : tracks
                     .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
-                    .map(
-                      (t, idx) => `
-                  <div class="node-row">
-                    <div>
-                      <div style="display:flex;align-items:center;gap:6px">
-                        <span class="track-swatch" style="background:${TRACK_COLORS[idx % TRACK_COLORS.length]}"></span>
-                        <strong>${escapeHtml(t.name)}</strong>
+                    .map((t, idx) => {
+                      const isNav = activeNavTrackId === t.id;
+                      const photoCount = (t.waypoints || []).reduce(
+                        (acc, w) => acc + (Array.isArray(w.images) ? w.images.length : 0),
+                        0
+                      );
+                      return `
+                  <div class="node-row" style="flex-direction:column;align-items:stretch;gap:8px">
+                    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+                      <div>
+                        <div style="display:flex;align-items:center;gap:6px">
+                          <span class="track-swatch" style="background:${TRACK_COLORS[idx % TRACK_COLORS.length]}"></span>
+                          <strong>${escapeHtml(t.name)}</strong>
+                        </div>
+                        <div class="muted small mono">
+                          📏 ${t.distanceKm} km · ↗ ${t.ascentM} m+ · ↘ ${t.descentM} m-
+                          ${t.maxEle ? ` · ⛰️ ${t.maxEle} m` : ''}
+                          ${photoCount > 0 ? ` · 📷 ${photoCount}` : ''}
+                        </div>
                       </div>
-                      <div class="muted small mono">
-                        📏 ${t.distanceKm} km · ↗ ${t.ascentM} m+ · ↘ ${t.descentM} m-
-                        ${t.maxEle ? ` · ⛰️ máx ${t.maxEle} m` : ''}
+                      <div class="action-row" style="gap:4px">
+                        <button class="btn btn-xs btn-ghost" data-zoom-track="${t.id}" title="Centrar en track">🔍</button>
+                        <button class="btn btn-xs btn-ghost" data-toggle-track="${t.id}" title="Mostrar/Ocultar">${t.visible !== false ? '👁️' : '🙈'}</button>
+                        <button class="btn btn-xs btn-ghost" data-delete-track="${t.id}" title="Eliminar">🗑️</button>
                       </div>
                     </div>
-                    <div class="action-row" style="gap:4px">
-                      <button class="btn btn-xs btn-ghost" data-zoom-track="${t.id}" title="Centrar en track">🔍</button>
-                      <button class="btn btn-xs btn-ghost" data-toggle-track="${t.id}" title="Mostrar/Ocultar">${t.visible !== false ? '👁️' : '🙈'}</button>
-                      <button class="btn btn-xs btn-ghost" data-delete-track="${t.id}" title="Eliminar">🗑️</button>
+                    <div class="action-row" style="gap:6px">
+                      <button class="btn btn-xs ${isNav ? 'btn-danger' : 'btn-primary'}" data-nav-track="${t.id}">
+                        ${isNav ? '⏹ Detener navegación' : '▶ Navegar (Waze)'}
+                      </button>
+                      <button class="btn btn-xs btn-outline" data-corridor-track="${t.id}" title="Descargar mapa z11-15 solo en un corredor de ±1.5 km alrededor del track">
+                        ⬇️ Mapa del track
+                      </button>
                     </div>
                   </div>
-                `
-                    )
+                `;
+                    })
                     .join('')
             }
           </div>
@@ -506,8 +549,29 @@ export async function renderOfflineMap(container, { notify }) {
       trackBoundsMap.set(t.id, poly.getBounds());
     }
     (t.waypoints || []).forEach((w) => {
-      window.L.circleMarker([w.lat, w.lon], { radius: 6, color, fillColor: '#fff', fillOpacity: 1, weight: 2 })
-        .bindPopup(`<strong>${escapeHtml(w.name)}</strong>${w.ele ? `<br/>⛰️ ${Math.round(w.ele)} m` : ''}`)
+      const emoji = waypointSymbolToEmoji(w.sym, w.name);
+      const photosHtml =
+        Array.isArray(w.images) && w.images.length > 0
+          ? `<div class="wpt-photo-grid">${w.images
+              .slice(0, 4)
+              .map(
+                (url) =>
+                  `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(url)}" alt="${escapeHtml(w.name)}" loading="lazy" /></a>`
+              )
+              .join('')}</div>`
+          : '';
+      const popupHtml = `
+        <div class="wpt-popup">
+          <strong>${emoji} ${escapeHtml(w.name)}</strong>
+          ${w.ele ? `<div class="mono small">⛰️ ${Math.round(w.ele)} msnm</div>` : ''}
+          ${w.desc ? `<div class="small" style="margin-top:4px">${escapeHtml(w.desc.slice(0, 180))}</div>` : ''}
+          ${photosHtml}
+        </div>
+      `;
+      window.L.marker([w.lat, w.lon], {
+        icon: makeDivIcon(emoji, 'marker-neutral')
+      })
+        .bindPopup(popupHtml)
         .addTo(gpxLayer);
     });
   });
@@ -811,9 +875,264 @@ export async function renderOfflineMap(container, { notify }) {
 
   container.querySelectorAll('[data-delete-track]').forEach((btn) => {
     btn.addEventListener('click', async () => {
+      if (activeNavTrackId === btn.dataset.deleteTrack) activeNavTrackId = null;
       await db.delete(STORES.GPX_TRACKS, btn.dataset.deleteTrack);
       notify('Track GPX eliminado', 'info');
       renderOfflineMap(container, { notify });
+    });
+  });
+
+  // --- Modo Navegación estilo Waze (HUD + Brújula + Alerta de Desvío + Reporte Rápido) ---
+  const hudEl = container.querySelector('#waze-nav-hud');
+
+  const openQuickReportModal = () => {
+    const curPos = gpsManager.getStatus().position;
+    const backdrop = document.getElementById('modal-backdrop');
+    const dialog = document.getElementById('modal-dialog');
+    if (!backdrop || !dialog) return;
+
+    dialog.innerHTML = `
+      <div class="card-header">
+        <h2 class="card-title">📍 Reporte Rápido en Ruta (Waze)</h2>
+        <button class="btn btn-xs btn-ghost" id="qr-close">✕</button>
+      </div>
+      <div class="hint-box mono small">
+        GPS actual: ${formatCoords(curPos.lat, curPos.lon, 4)} · ${curPos.elevation || '—'} msnm
+      </div>
+      <form id="quick-trail-form" class="form-card" style="display:flex;flex-direction:column;gap:10px">
+        <label class="field">
+          <span>¿Qué encontraste en el sendero?</span>
+          <select name="category">
+            <option value="WATER_SOURCE">💧 Fuente de Agua</option>
+            <option value="HAZARD">⚠️ Peligro / Hielo / Nieve</option>
+            <option value="BLOCKED_TRAIL">🪵 Sendero Cortado / Árbol caído</option>
+            <option value="CAMP_SITE">⛺ Campamento / Vivac</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Nota breve *</span>
+          <input type="text" name="description" required maxlength="140" placeholder="Ej. Vertiente con buen caudal junto al cruce" />
+        </label>
+        <div class="action-row">
+          <button type="button" id="qr-cancel" class="btn btn-outline">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Guardar reporte offline</button>
+        </div>
+      </form>
+    `;
+    backdrop.hidden = false;
+
+    const closeQr = () => {
+      backdrop.hidden = true;
+    };
+    dialog.querySelector('#qr-close')?.addEventListener('click', closeQr);
+    dialog.querySelector('#qr-cancel')?.addEventListener('click', closeQr);
+
+    dialog.querySelector('#quick-trail-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const cat = String(fd.get('category'));
+      const desc = String(fd.get('description')).trim();
+      const activeTrack = tracks.find((t) => t.id === activeNavTrackId);
+      const id = generateUUID();
+      const user = supabase.getUser();
+      const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+
+      const localRecord = {
+        id,
+        trail_name: activeTrack ? activeTrack.name : 'Reporte en ruta',
+        category: cat,
+        severity: cat === 'HAZARD' ? 'CRITICAL' : cat === 'BLOCKED_TRAIL' ? 'WARNING' : 'INFO',
+        description: desc,
+        location: toGeoJSONPoint(curPos.lat, curPos.lon),
+        elevation_masl: curPos.elevation || null,
+        water_flow_rate: cat === 'WATER_SOURCE' ? 'ABUNDANT' : null,
+        is_active: true,
+        expires_at: expiresAt,
+        created_at: new Date().toISOString(),
+        user_id: user?.id || null,
+        _synced: false
+      };
+
+      await db.put(STORES.TRAIL_REPORTS, localRecord);
+      await syncEngine.enqueue('trail_reports', 'INSERT', {
+        id: localRecord.id,
+        trail_name: localRecord.trail_name,
+        category: localRecord.category,
+        severity: localRecord.severity,
+        description: localRecord.description,
+        location: toEWKTPoint(curPos.lat, curPos.lon),
+        elevation_masl: localRecord.elevation_masl,
+        water_flow_rate: localRecord.water_flow_rate,
+        is_active: true,
+        expires_at: localRecord.expires_at,
+        user_id: localRecord.user_id
+      });
+
+      closeQr();
+      notify('Reporte rápido guardado en el mapa y encolado offline', 'success');
+      renderOfflineMap(container, { notify });
+    });
+  };
+
+  const renderWazeHud = () => {
+    if (!hudEl) return;
+    const navTrack = tracks.find((t) => t.id === activeNavTrackId);
+    if (!navTrack) {
+      hudEl.hidden = true;
+      return;
+    }
+
+    const curPos = gpsManager.getStatus().position;
+    const nav = computeTrackNavigation(curPos, navTrack);
+    if (!nav) {
+      hudEl.hidden = true;
+      return;
+    }
+
+    const comp = compass.getStatus();
+    // Si la brújula está activa, la flecha rota relativo a hacia dónde mirás; si no, apunta al azimut cardinal
+    const arrowDeg =
+      comp.active && comp.heading !== null
+        ? (nav.targetBearing - comp.heading + 360) % 360
+        : nav.targetBearing;
+
+    if (nav.isOffTrail && Date.now() - lastOffTrailVibe > 12000) {
+      lastOffTrailVibe = Date.now();
+      navigator.vibrate?.([200, 100, 200]);
+    }
+
+    hudEl.hidden = false;
+    hudEl.classList.toggle('is-offtrail', nav.isOffTrail);
+    hudEl.innerHTML = `
+      ${
+        nav.isOffTrail
+          ? `<div class="waze-offtrail-banner">⚠️ FUERA DE SENDA (${nav.offTrailMeters} m) — Volvé hacia ${nav.targetCardinal} (${nav.targetBearing}°)</div>`
+          : ''
+      }
+      <div class="waze-hud-top">
+        <div class="nav-arrow-dial" style="transform:rotate(${arrowDeg}deg)" title="Rumbo objetivo: ${nav.targetBearing}° ${nav.targetCardinal}">
+          ↑
+        </div>
+        <div class="waze-hud-metrics">
+          <div class="waze-hud-title">🧭 ${escapeHtml(navTrack.name)} (${nav.progressPct}%)</div>
+          <div class="waze-hud-stats mono">
+            <span><strong>${nav.targetCardinal} ${nav.targetBearing}°</strong></span>
+            <span>Faltan <strong>${nav.remainingKm} km</strong></span>
+            <span>↗ <strong>+${nav.remainingAscentM} m</strong></span>
+            ${
+              comp.active && comp.heading !== null
+                ? `<span>Brújula: ${comp.cardinal} ${comp.heading}°</span>`
+                : ''
+            }
+          </div>
+          ${
+            nav.nextWaypoint
+              ? `<div class="small muted">Próx: <strong>${escapeHtml(nav.nextWaypoint.name)}</strong> (${formatDistance(nav.nextWaypoint.distanceKm)} · ${nav.nextWaypoint.cardinal})</div>`
+              : ''
+          }
+        </div>
+      </div>
+      <div class="action-row" style="gap:6px">
+        <button id="btn-hud-compass" class="btn btn-xs ${comp.active ? 'btn-primary' : 'btn-outline'}">
+          ${comp.active ? '🧭 Brújula ON' : '🧭 Activar brújula'}
+        </button>
+        <button id="btn-hud-quick-report" class="btn btn-xs btn-accent">+ Reportar aquí</button>
+        <button id="btn-hud-stop" class="btn btn-xs btn-ghost">⏹ Terminar</button>
+      </div>
+    `;
+
+    hudEl.querySelector('#btn-hud-compass')?.addEventListener('click', async () => {
+      if (compass.getStatus().active) {
+        compass.stop();
+        notify('Brújula pausada', 'info');
+        renderWazeHud();
+        return;
+      }
+      try {
+        await compass.start();
+        notify('Brújula activada — girá el teléfono para orientarte', 'success');
+        renderWazeHud();
+      } catch (err) {
+        notify(err.message, 'warning');
+      }
+    });
+
+    hudEl.querySelector('#btn-hud-quick-report')?.addEventListener('click', openQuickReportModal);
+
+    hudEl.querySelector('#btn-hud-stop')?.addEventListener('click', () => {
+      activeNavTrackId = null;
+      compass.stop();
+      notify('Navegación finalizada', 'info');
+      renderOfflineMap(container, { notify });
+    });
+  };
+
+  compassListener = () => {
+    if (activeNavTrackId) renderWazeHud();
+  };
+  window.addEventListener('sendamesh:compass-updated', compassListener);
+  renderWazeHud();
+
+  // Botón ▶ Navegar (Waze) en cada track GPX
+  container.querySelectorAll('[data-nav-track]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.navTrack;
+      if (activeNavTrackId === id) {
+        activeNavTrackId = null;
+        compass.stop();
+        notify('Navegación detenida', 'info');
+      } else {
+        activeNavTrackId = id;
+        layerVisibility.gpx = true;
+        const b = trackBoundsMap.get(id);
+        if (b) map.fitBounds(b, { padding: [30, 30] });
+        notify('Modo Navegación activo — seguí la flecha en el HUD del mapa', 'success');
+      }
+      renderOfflineMap(container, { notify });
+    });
+  });
+
+  // Botón ⬇️ Mapa del track (corredor ±1.5 km en z11-15)
+  container.querySelectorAll('[data-corridor-track]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!navigator.onLine) {
+        notify('Necesitás internet para descargar el corredor del track antes de salir.', 'warning');
+        return;
+      }
+      const track = tracks.find((t) => t.id === btn.dataset.corridorTrack);
+      if (!track) return;
+
+      const corridorTiles = getTilesAlongTrack(track.points, 1.5, 11, 15);
+      const estMB = (estimateDownloadSizeKB(corridorTiles.length) / 1024).toFixed(1);
+      notify(`Descargando corredor de "${track.name}": ${corridorTiles.length} tiles (~${estMB} MB)...`, 'info');
+
+      activeAbortController = new AbortController();
+      progWrap.hidden = false;
+      btnCancel.hidden = false;
+      progBar.style.width = '0%';
+      progText.textContent = `0% (0/${corridorTiles.length} tiles)`;
+
+      try {
+        const zone = await downloadTrackCorridor({
+          track,
+          bufferKm: 1.5,
+          minZoom: 11,
+          maxZoom: 15,
+          providerId: currentProviderId,
+          signal: activeAbortController.signal,
+          onProgress: ({ completed, total, percent }) => {
+            progBar.style.width = `${percent}%`;
+            progText.textContent = `Corredor: ${percent}% (${completed}/${total} tiles)`;
+          }
+        });
+        notify(`¡Corredor "${zone.name}" descargado! (${zone.downloaded} tiles nuevos)`, 'success');
+        renderOfflineMap(container, { notify });
+      } catch (err) {
+        notify(err.message, 'error');
+        btnCancel.hidden = true;
+      } finally {
+        activeAbortController = null;
+      }
     });
   });
 }

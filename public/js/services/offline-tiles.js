@@ -7,10 +7,10 @@
  */
 
 import { db, STORES } from '../db/indexed-db.js';
-import { generateUUID } from '../utils/geo.js';
+import { generateUUID, haversineKm } from '../utils/geo.js';
 
 export const TILE_CACHE_NAME = 'sendamesh-map-tiles-v1';
-export const MAX_TILES_PER_BATCH = 2000;
+export const MAX_TILES_PER_BATCH = 4000;
 const AVG_TILE_KB = 22;
 const CONCURRENCY = 3;
 const PACING_MS = 60;
@@ -140,9 +140,44 @@ export async function saveTileBlob(url, blob) {
 }
 
 /**
- * Descarga los tiles de una zona y los almacena en IndexedDB (universal en móvil/PC).
+ * Calcula los tiles deduplicados a lo largo de un track GPX con un corredor de ±bufferKm.
+ * Mucho más rápido y liviano que descargar un cuadrado gigante.
  */
-export async function downloadZone({
+export function getTilesAlongTrack(points, bufferKm = 1.5, minZoom = 11, maxZoom = 15) {
+  if (!Array.isArray(points) || points.length === 0) return [];
+  const sampled = [points[0]];
+  let accKm = 0;
+  for (let i = 1; i < points.length; i++) {
+    accKm += haversineKm(points[i - 1][0], points[i - 1][1], points[i][0], points[i][1]);
+    if (accKm >= 0.8 || i === points.length - 1) {
+      sampled.push(points[i]);
+      accKm = 0;
+    }
+  }
+
+  const seen = new Map();
+  for (const pt of sampled) {
+    const b = boundsFromCenterRadiusKm(pt[0], pt[1], bufferKm);
+    const list = getTilesInBounds(b, minZoom, maxZoom);
+    for (const t of list) {
+      const key = `${t.z}/${t.x}/${t.y}`;
+      if (!seen.has(key)) seen.set(key, t);
+    }
+  }
+  return Array.from(seen.values());
+}
+
+async function fetchTileWithRetry(url, signal) {
+  let res = await fetch(url, { mode: 'cors', signal });
+  if (res.status === 429) {
+    await new Promise((r) => setTimeout(r, 2500));
+    res = await fetch(url, { mode: 'cors', signal });
+  }
+  return res;
+}
+
+async function downloadTileList({
+  tiles,
   name,
   bounds,
   minZoom,
@@ -151,7 +186,6 @@ export async function downloadZone({
   onProgress,
   signal
 }) {
-  const tiles = getTilesInBounds(bounds, minZoom, maxZoom);
   if (tiles.length === 0) {
     throw new Error('No hay tiles válidos en el área seleccionada.');
   }
@@ -188,7 +222,7 @@ export async function downloadZone({
           skipped++;
           totalBytes += existing.size || existing.blob.size || 0;
         } else {
-          const res = await fetch(url, { mode: 'cors', signal });
+          const res = await fetchTileWithRetry(url, signal);
           if (res.ok) {
             const blob = await res.blob();
             await saveTileBlob(url, blob);
@@ -223,7 +257,7 @@ export async function downloadZone({
   await Promise.all(workers);
 
   if (signal?.aborted) {
-    throw new Error('Descarga cancelada por el usuario.');
+    throw new Error('Descarga pausada/cancelada. Los tiles ya bajados quedaron guardados y se reanudarán al volver a tocar Descargar.');
   }
 
   const zoneRecord = {
@@ -242,6 +276,47 @@ export async function downloadZone({
 
   await db.put(STORES.OFFLINE_ZONES, zoneRecord);
   return zoneRecord;
+}
+
+/**
+ * Descarga los tiles de una zona rectangular y los almacena en IndexedDB.
+ */
+export async function downloadZone({
+  name,
+  bounds,
+  minZoom,
+  maxZoom,
+  providerId = 'opentopomap',
+  onProgress,
+  signal
+}) {
+  const tiles = getTilesInBounds(bounds, minZoom, maxZoom);
+  return downloadTileList({ tiles, name, bounds, minZoom, maxZoom, providerId, onProgress, signal });
+}
+
+/**
+ * Descarga un corredor topográfico de ±bufferKm a lo largo de un track GPX (máximo detalle en pocos MB).
+ */
+export async function downloadTrackCorridor({
+  track,
+  bufferKm = 1.5,
+  minZoom = 11,
+  maxZoom = 15,
+  providerId = 'opentopomap',
+  onProgress,
+  signal
+}) {
+  const tiles = getTilesAlongTrack(track.points, bufferKm, minZoom, maxZoom);
+  return downloadTileList({
+    tiles,
+    name: `Corredor: ${track.name}`,
+    bounds: track.bounds,
+    minZoom,
+    maxZoom,
+    providerId,
+    onProgress,
+    signal
+  });
 }
 
 export async function getTileCacheStats() {

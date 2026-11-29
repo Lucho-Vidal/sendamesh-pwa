@@ -1,5 +1,5 @@
 /* SendaMesh Service Worker — Offline-First App Shell + Mapa Topográfico + Auto-Update */
-const APP_VERSION = 'sendamesh-v1.2.1';
+const APP_VERSION = 'sendamesh-v1.3.0';
 const CACHE_NAME = `app-shell-${APP_VERSION}`;
 const TILE_CACHE_NAME = 'sendamesh-map-tiles-v1';
 
@@ -34,6 +34,7 @@ const APP_SHELL_ASSETS = [
   '/js/services/gps-manager.js',
   '/js/services/ble-mesh.js',
   '/js/services/offline-tiles.js',
+  '/js/services/trail-navigator.js',
   '/js/utils/geo.js',
   '/js/utils/qr-generator.js',
   '/js/utils/gpx-parser.js',

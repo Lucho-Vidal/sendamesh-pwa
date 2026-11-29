@@ -1,9 +1,38 @@
 /**
- * Parser 100% offline de archivos .GPX (tracks y waypoints) sin dependencias externas.
+ * Parser 100% offline de archivos .GPX (tracks, waypoints, descripciones y fotos de Wikiloc).
  * Calcula distancia total (Haversine), desnivel positivo/negativo acumulado y bounding box.
  */
 
 import { haversineKm, generateUUID } from './geo.js';
+
+const IMAGE_EXT_REGEX = /\.(?:jpe?g|png|webp|gif)(?:\?.*)?$/i;
+
+function extractImageUrlsFromText(text) {
+  if (!text) return [];
+  const urls = [];
+  const imgSrcRegex = /<img[^>]+src=["']([^"']+)["']/gi;
+  let m;
+  while ((m = imgSrcRegex.exec(text)) !== null) {
+    if (m[1]) urls.push(m[1].trim());
+  }
+  const bareUrlRegex = /https?:\/\/[^\s"'<>]+/gi;
+  while ((m = bareUrlRegex.exec(text)) !== null) {
+    const candidate = m[0].trim();
+    if ((IMAGE_EXT_REGEX.test(candidate) || candidate.includes('wklcdn.com')) && !urls.includes(candidate)) {
+      urls.push(candidate);
+    }
+  }
+  return urls;
+}
+
+function stripHtml(text) {
+  if (!text) return '';
+  return String(text)
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 /**
  * Parsea el contenido XML de un archivo .gpx y devuelve un objeto listo para IndexedDB y Leaflet.
@@ -38,12 +67,33 @@ export function parseGPX(xmlText, fallbackName = 'Track importado') {
       const wName = wpt.querySelector('name')?.textContent?.trim() || 'Waypoint';
       const eleEl = wpt.querySelector('ele');
       const ele = eleEl ? Number(eleEl.textContent) : null;
+      const rawDesc =
+        wpt.querySelector('desc')?.textContent || wpt.querySelector('cmt')?.textContent || '';
+      const sym = wpt.querySelector('sym')?.textContent?.trim() || '';
+
+      const images = new Set(extractImageUrlsFromText(rawDesc));
+      wpt.querySelectorAll('link').forEach((lnk) => {
+        const href = lnk.getAttribute('href')?.trim();
+        const type = lnk.querySelector('type')?.textContent?.trim() || '';
+        if (href && (type.startsWith('image/') || IMAGE_EXT_REGEX.test(href) || href.includes('wklcdn.com'))) {
+          images.add(href);
+        }
+      });
+
       if (!Number.isNaN(lat) && !Number.isNaN(lon)) {
-        waypoints.push({ lat, lon, name: wName, ele: Number.isNaN(ele) ? null : ele });
+        waypoints.push({
+          lat,
+          lon,
+          name: wName,
+          ele: Number.isNaN(ele) ? null : ele,
+          desc: stripHtml(rawDesc),
+          sym,
+          images: Array.from(images)
+        });
       }
     });
   } else {
-    // Fallback liviano para entornos sin DOM (ej. tests unitarios en Node.js)
+    // Fallback liviano para entornos sin DOM (tests unitarios en Node.js)
     const trkNameMatch =
       xmlText.match(/<trk\b[^>]*>[\s\S]*?<name>([^<]+)<\/name>/i) ||
       xmlText.match(/<metadata\b[^>]*>[\s\S]*?<name>([^<]+)<\/name>/i);
@@ -65,11 +115,38 @@ export function parseGPX(xmlText, fallbackName = 'Track importado') {
     while ((m = wptRegex.exec(xmlText)) !== null) {
       const lat = Number(m[1]);
       const lon = Number(m[2]);
-      const wName = m[3].match(/<name>([^<]+)<\/name>/i)?.[1]?.trim() || 'Waypoint';
-      const eleMatch = m[3].match(/<ele>([^<]+)<\/ele>/i);
+      const body = m[3];
+      const wName = body.match(/<name>([^<]+)<\/name>/i)?.[1]?.trim() || 'Waypoint';
+      const eleMatch = body.match(/<ele>([^<]+)<\/ele>/i);
       const ele = eleMatch ? Number(eleMatch[1]) : null;
+      const rawDesc =
+        body.match(/<desc>([\s\S]*?)<\/desc>/i)?.[1] ||
+        body.match(/<cmt>([\s\S]*?)<\/cmt>/i)?.[1] ||
+        '';
+      const sym = body.match(/<sym>([^<]+)<\/sym>/i)?.[1]?.trim() || '';
+
+      const images = new Set(extractImageUrlsFromText(rawDesc));
+      const linkRegex = /<link\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/link>|<link\b[^>]*href=["']([^"']+)["'][^>]*\/>/gi;
+      let lm;
+      while ((lm = linkRegex.exec(body)) !== null) {
+        const href = (lm[1] || lm[3] || '').trim();
+        const lBody = lm[2] || '';
+        const isImgType = /<type>\s*image\//i.test(lBody);
+        if (href && (isImgType || IMAGE_EXT_REGEX.test(href) || href.includes('wklcdn.com'))) {
+          images.add(href);
+        }
+      }
+
       if (!Number.isNaN(lat) && !Number.isNaN(lon)) {
-        waypoints.push({ lat, lon, name: wName, ele: Number.isNaN(ele) ? null : ele });
+        waypoints.push({
+          lat,
+          lon,
+          name: wName,
+          ele: Number.isNaN(ele) ? null : ele,
+          desc: stripHtml(rawDesc),
+          sym,
+          images: Array.from(images)
+        });
       }
     }
   }
@@ -105,7 +182,6 @@ export function parseGPX(xmlText, fallbackName = 'Track importado') {
       distanceKm += haversineKm(prevLat, prevLon, lat, lon);
       if (typeof ele === 'number' && typeof prevEle === 'number') {
         const diff = ele - prevEle;
-        // Filtro anti-ruido de 2m para desnivel GPS
         if (diff > 2) ascentM += diff;
         else if (diff < -2) descentM += Math.abs(diff);
       }
@@ -119,7 +195,6 @@ export function parseGPX(xmlText, fallbackName = 'Track importado') {
     if (w.lon < west) west = w.lon;
   }
 
-  // Simplificación suave si un GPX es muy denso (> 2500 pts) para mantener rendimiento en móviles
   const simplifiedPoints =
     points.length > 2500
       ? points.filter((_, idx) => idx === 0 || idx === points.length - 1 || idx % Math.ceil(points.length / 2000) === 0)
