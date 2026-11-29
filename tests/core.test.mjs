@@ -1,0 +1,120 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+// Mock mínimo de window/localStorage para importar módulos que usan almacenamiento de navegador
+globalThis.localStorage = {
+  _map: new Map(),
+  getItem(k) { return this._map.get(k) ?? null; },
+  setItem(k, v) { this._map.set(k, String(v)); },
+  removeItem(k) { this._map.delete(k); }
+};
+globalThis.window = {
+  addEventListener() {},
+  dispatchEvent() {}
+};
+globalThis.CustomEvent = class CustomEvent {
+  constructor(type, opts) { this.type = type; this.detail = opts?.detail; }
+};
+
+import {
+  haversineKm,
+  calculateBearing,
+  bearingToCardinal,
+  extractLatLon,
+  toEWKTPoint
+} from '../public/js/utils/geo.js';
+import { generateQRMatrix, generateQRSvg } from '../public/js/utils/qr-generator.js';
+import { calculateHikingTime, calculateFuelNeeds } from '../public/js/modules/logistics.js';
+import { buildMeshPacket, parseMeshPacket } from '../public/js/services/ble-mesh.js';
+import { gpsManager } from '../public/js/services/gps-manager.js';
+import { computeBackoffMs } from '../public/js/db/sync-engine.js';
+
+test('geo.js: distancia Haversine y rumbo entre El Chaltén y Poincenot', () => {
+  const km = haversineKm(-49.3314, -72.8863, -49.2761, -72.9712);
+  assert.ok(km > 7.5 && km < 9.5, `Esperado ~8.7 km, obtenido ${km}`);
+
+  const bearing = calculateBearing(-49.3314, -72.8863, -49.2761, -72.9712);
+  assert.equal(bearingToCardinal(bearing), 'NO');
+
+  const fromGeoJson = extractLatLon({ type: 'Point', coordinates: [-72.8863, -49.3314] });
+  assert.deepEqual(fromGeoJson, { lat: -49.3314, lon: -72.8863 });
+
+  const ewkt = toEWKTPoint(-49.3314, -72.8863);
+  assert.equal(ewkt, 'SRID=4326;POINT(-72.8863 -49.3314)');
+  assert.deepEqual(extractLatLon(ewkt), { lat: -49.3314, lon: -72.8863 });
+});
+
+test('logistics.js: cálculo de marcha Munter y combustible de gas', () => {
+  const hike = calculateHikingTime({
+    distanceKm: 12,
+    ascentM: 800,
+    descentM: 800,
+    packWeightKg: 12,
+    pace: 'moderate'
+  });
+  assert.ok(hike.totalHours > 4.5 && hike.totalHours < 6.5, `Horas inesperadas: ${hike.totalHours}`);
+  assert.ok(hike.waterLitersRecommended >= 2.5);
+
+  const normalFuel = calculateFuelNeeds({ people: 2, days: 3, meltSnow: false, altitudeMasl: 1200 });
+  const snowFuel = calculateFuelNeeds({ people: 2, days: 3, meltSnow: true, altitudeMasl: 3200 });
+  assert.ok(snowFuel.totalGrams > normalFuel.totalGrams * 2);
+  assert.ok(snowFuel.canisters230g >= 2);
+});
+
+test('qr-generator.js: genera matriz QR válida y SVG offline', () => {
+  const payload = 'SENDAMESH-PLAN|EXP:FitzRoy|PAX:2|VHF:150.395|DEAD:2026-11-29T20:00Z';
+  const qr = generateQRMatrix(payload);
+  assert.ok(qr.size >= 21 && (qr.size - 17) % 4 === 0);
+  assert.equal(qr.matrix.length, qr.size);
+  // Esquina superior izquierda del finder pattern siempre oscura
+  assert.equal(qr.matrix[0][0], 1);
+
+  const svg = generateQRSvg(payload);
+  assert.ok(svg.startsWith('<svg') && svg.includes('<path d='));
+});
+
+test('ble-mesh.js: paquete compacto LoRa respeta límite de 200 bytes y es reversible', () => {
+  const longText = 'A'.repeat(300);
+  const pkt = buildMeshPacket({
+    type: 'WTR',
+    callsign: 'LU4-TEST',
+    lat: -49.2761,
+    lon: -72.9712,
+    elevation: 760,
+    message: longText
+  });
+  assert.ok(pkt.bytes <= 200, `Excedió 200 bytes: ${pkt.bytes}`);
+
+  const parsed = parseMeshPacket(pkt.payload);
+  assert.equal(parsed.type, 'WTR');
+  assert.equal(parsed.callsign, 'LU4-TEST');
+  assert.equal(parsed.lat, -49.2761);
+  assert.equal(parsed.lon, -72.9712);
+  assert.equal(parsed.elevation, 760);
+});
+
+test('gps-manager.js: decodifica BLE Location & Speed (UUID 0x2A67) de un reloj', () => {
+  // Flags: bit2 (Location=0x04) + bit3 (Elevation=0x08) = 0x000C
+  const buf = new ArrayBuffer(2 + 8 + 3);
+  const dv = new DataView(buf);
+  dv.setUint16(0, 0x000c, true);
+  dv.setInt32(2, Math.round(-49.3314 * 1e7), true);
+  dv.setInt32(6, Math.round(-72.8863 * 1e7), true);
+  // Elevación 1420.00 m -> 142000 en 24-bit little endian
+  const elev = 142000;
+  dv.setUint8(10, elev & 0xff);
+  dv.setUint8(11, (elev >> 8) & 0xff);
+  dv.setUint8(12, (elev >> 16) & 0xff);
+
+  const parsed = gpsManager.parseBLELocationAndSpeed(dv);
+  assert.ok(Math.abs(parsed.lat - -49.3314) < 0.0001);
+  assert.ok(Math.abs(parsed.lon - -72.8863) < 0.0001);
+  assert.equal(parsed.elevation, 1420);
+});
+
+test('sync-engine.js: backoff exponencial con tope de 5 minutos', () => {
+  assert.equal(computeBackoffMs(0), 1000);
+  assert.equal(computeBackoffMs(1), 2000);
+  assert.equal(computeBackoffMs(2), 4000);
+  assert.equal(computeBackoffMs(10), 5 * 60 * 1000);
+});

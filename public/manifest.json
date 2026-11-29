@@ -1,0 +1,50 @@
+{
+  "name": "SendaMesh — Trekking, Radio VHF & Mesh Offline",
+  "short_name": "SendaMesh",
+  "description": "PWA offline-first para montañismo: novedades de sendero, repetidoras VHF/UHF, radio Mesh LoRa, GPS de reloj BLE, plan de marcha con QR y logística.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#F6F5F0",
+  "theme_color": "#1F5E48",
+  "lang": "es-AR",
+  "categories": ["navigation", "sports", "utilities"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Reportar Sendero",
+      "short_name": "Senderos",
+      "description": "Cargar agua, peligros o estado de senda offline",
+      "url": "/#trails",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Radio VHF & Mesh",
+      "short_name": "Radio",
+      "description": "Repetidoras de emergencia y enlace LoRa Mesh",
+      "url": "/#radio",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Plan de Marcha / SOS",
+      "short_name": "Plan SOS",
+      "description": "Ficha de rescate y código QR offline",
+      "url": "/#dispatch",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    }
+  ]
+}

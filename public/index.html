@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>SendaMesh — Trekking, Radio VHF &amp; Mesh Offline</title>
+    <meta
+      name="description"
+      content="PWA offline-first para montañistas: novedades de sendero, repetidoras VHF/UHF, radio Mesh LoRa, GPS de reloj BLE, plan de marcha con QR offline y logística."
+    />
+    <meta name="theme-color" content="#1F5E48" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="SendaMesh" />
+
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+    <link rel="manifest" href="/manifest.json" />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+
+    <link rel="stylesheet" href="/css/main.css" />
+    <link rel="stylesheet" href="/css/components.css" />
+  </head>
+  <body>
+    <!-- Banner de actualización automática de la PWA -->
+    <div id="update-banner" class="update-banner" hidden role="status">
+      <span>🏔️ Hay una nueva versión de <strong>SendaMesh</strong> lista para usar offline.</span>
+      <button id="btn-apply-update" class="btn btn-sm btn-accent">Actualizar ahora</button>
+    </div>
+
+    <header class="app-header">
+      <a href="#trails" class="brand" aria-label="SendaMesh Inicio">
+        <img src="/favicon.svg" alt="Logo SendaMesh" />
+        <span>SendaMesh</span>
+      </a>
+
+      <div class="header-controls">
+        <button id="btn-gps-source" class="icon-btn" title="Configurar fuente GPS (Reloj BLE / Celular / Manual)">
+          ⌚ <span id="gps-badge-label">Reloj BLE</span>
+        </button>
+
+        <button id="btn-sync-status" class="icon-btn" title="Sincronizar con Supabase y buscar actualizaciones">
+          <span id="sync-dot">🟢</span>
+          <span id="sync-label">Offline listo</span>
+        </button>
+
+        <button id="btn-install-pwa" class="btn-install" title="Instalar SendaMesh como app en tu dispositivo">
+          📲 Instalar App
+        </button>
+
+        <button id="btn-theme-toggle" class="icon-btn" aria-label="Cambiar modo día/noche" title="Modo Día / Refugio">
+          🌙
+        </button>
+
+        <button id="btn-auth-modal" class="icon-btn" title="Cuenta Supabase / Perfil">
+          👤 <span id="auth-label">Invitado</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="app-shell">
+      <nav class="app-nav" aria-label="Navegación principal">
+        <button class="nav-item active" data-route="trails">
+          <span class="nav-icon">🥾</span>
+          <span>Senderos</span>
+        </button>
+        <button class="nav-item" data-route="radio">
+          <span class="nav-icon">📡</span>
+          <span>Radio &amp; Mesh</span>
+        </button>
+        <button class="nav-item" data-route="dispatch">
+          <span class="nav-icon">🆘</span>
+          <span>Plan / QR</span>
+        </button>
+        <button class="nav-item" data-route="logistics">
+          <span class="nav-icon">🎒</span>
+          <span>Logística</span>
+        </button>
+        <button class="nav-item" data-route="community">
+          <span class="nav-icon">🧉</span>
+          <span>Comunidad</span>
+        </button>
+      </nav>
+
+      <main id="app-view" class="app-main" aria-live="polite"></main>
+    </div>
+
+    <!-- Modal genérico (GPS Reloj BLE, Cuenta Supabase, Guía Instalación iOS) -->
+    <div id="modal-backdrop" class="modal-backdrop" hidden>
+      <div id="modal-dialog" class="modal-dialog" role="dialog" aria-modal="true"></div>
+    </div>
+
+    <!-- Notificaciones Toast -->
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <script type="module" src="/js/app.js"></script>
+  </body>
+</html>
