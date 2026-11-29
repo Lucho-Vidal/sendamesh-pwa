@@ -62,6 +62,17 @@ export async function renderDispatch(container, { notify }) {
         </div>
       </div>
 
+      <details class="guide-box">
+        <summary>ℹ️ ¿Qué es el Dead-Drop y cómo usar el QR de Rescate?</summary>
+        <div class="guide-body">
+          <ul>
+            <li><strong>Dead-Drop (Hora límite):</strong> es la hora máxima en la que prometés avisar que bajaste bien. Si se cumple sin novedades, tu contacto de emergencia sabe que debe dar aviso a rescate.</li>
+            <li><strong>Código QR Offline:</strong> se genera sin internet y concentra tu ficha (integrantes, color de carpa, canal VHF y hora límite) para escanear en un puesto de guardaparques o enviar captura antes de salir.</li>
+            <li><strong>Al volver:</strong> marcá <em>✓ Llegué bien</em> para cerrar el plan.</li>
+          </ul>
+        </div>
+      </details>
+
       <form id="dispatch-form" class="card form-card">
         <h2 class="card-title">Nuevo Plan de Marcha</h2>
         <div class="form-grid">

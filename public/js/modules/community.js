@@ -67,6 +67,17 @@ export async function renderCommunity(container, { notify }) {
         </div>
       </div>
 
+      <details class="guide-box">
+        <summary>ℹ️ ¿Cómo funciona Comunidad y el Buzón de Cumbre?</summary>
+        <div class="guide-body">
+          <ul>
+            <li><strong>Proponer mejoras:</strong> podés sugerir nuevas herramientas, pedir zonas/repetidoras o reportar errores incluso estando offline (se encolan para Supabase).</li>
+            <li><strong>Votar ideas (▲):</strong> las propuestas con más votos se priorizan primero en las próximas actualizaciones de SendaMesh.</li>
+            <li><strong>Colaboraciones:</strong> el proyecto es 100% gratuito y sin publicidad; cualquier aporte voluntario en Cafecito o Mercado Pago ayuda a sostener servidores y desarrollo.</li>
+          </ul>
+        </div>
+      </details>
+
       <!-- SECCIÓN CREATIVA DE COLABORACIONES (CAFECITO & MERCADO PAGO) -->
       <div class="support-hero card">
         <div class="support-hero-header">

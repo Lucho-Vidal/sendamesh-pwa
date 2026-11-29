@@ -851,3 +851,191 @@
   border-radius: 3px;
   flex-shrink: 0;
 }
+
+/* --- Instructivos colapsables, Advertencias Radio, Mapa Fullscreen y Checklist --- */
+.guide-box {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--primary);
+  border-radius: var(--radius-sm);
+  padding: 10px 14px;
+  font-size: 0.88rem;
+}
+
+.guide-box summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--primary);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.guide-box summary::after {
+  content: '▾';
+  font-size: 0.9rem;
+  color: var(--text-muted);
+}
+
+.guide-box[open] summary::after {
+  content: '▴';
+}
+
+.guide-body {
+  margin-top: 10px;
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.guide-body ul,
+.guide-body ol {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.warning-callout {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  font-size: 0.86rem;
+}
+
+/* Pantalla completa universal del Mapa */
+.map-fullscreen-lock {
+  overflow: hidden;
+}
+
+.map-floating-controls {
+  display: none;
+}
+
+.map-frame.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  width: 100vw;
+  height: 100dvh;
+  border-radius: 0;
+  border: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.map-frame.is-fullscreen .leaflet-canvas {
+  flex: 1;
+  height: 100%;
+}
+
+.map-frame.is-fullscreen .map-floating-controls {
+  display: flex;
+  gap: 8px;
+  position: absolute;
+  top: calc(12px + env(safe-area-inset-top, 0px));
+  right: 12px;
+  z-index: 1000;
+}
+
+/* Checklist de Mochila */
+.checklist-categories {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: 12px;
+}
+
+.checklist-cat {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  padding: 10px 12px;
+}
+
+.checklist-cat-head {
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  list-style: none;
+  font-size: 0.92rem;
+}
+
+.checklist-items {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.checklist-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 0.86rem;
+}
+
+.checklist-item.is-checked {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+}
+
+.checklist-item.is-checked .checklist-label span {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+
+.checklist-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  flex: 1;
+}
+
+.checklist-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.custom-item-row {
+  display: grid;
+  grid-template-columns: 1fr auto 100px auto;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.custom-item-row input,
+.custom-item-row select {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.86rem;
+}
+
+@media (max-width: 680px) {
+  .custom-item-row {
+    grid-template-columns: 1fr 1fr;
+  }
+  .custom-item-row input[name='name'] {
+    grid-column: 1 / -1;
+  }
+}

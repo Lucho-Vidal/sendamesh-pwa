@@ -162,3 +162,24 @@ test('gpx-parser.js: parsea tracks, waypoints, distancia y desnivel acumulado', 
   assert.equal(parsed.minEle, 410);
   assert.equal(parsed.maxEle, 760);
 });
+
+import { boundsFromCenterRadiusKm } from '../public/js/services/offline-tiles.js';
+import { summarizeChecklist, DEFAULT_PACK_ITEMS } from '../public/js/modules/logistics.js';
+
+test('offline-tiles.js: boundsFromCenterRadiusKm genera rectángulo simétrico válido', () => {
+  const b = boundsFromCenterRadiusKm(-49.3314, -72.8863, 10);
+  assert.ok(b.north > -49.3314 && b.south < -49.3314);
+  assert.ok(b.east > -72.8863 && b.west < -72.8863);
+  const tiles = getTilesInBounds(b, 11, 14);
+  assert.ok(tiles.length > 10 && tiles.length < 600, `Tiles en 10km z11-14: ${tiles.length}`);
+});
+
+test('logistics.js: summarizeChecklist calcula progreso y peso total en kg', () => {
+  const sample = DEFAULT_PACK_ITEMS.map((item, idx) => ({ ...item, checked: idx < 3 }));
+  const summary = summarizeChecklist(sample);
+  assert.equal(summary.total, DEFAULT_PACK_ITEMS.length);
+  assert.equal(summary.checkedCount, 3);
+  assert.equal(summary.checkedGrams, 2200 + 1200 + 480);
+  assert.equal(summary.checkedKg, 3.88);
+  assert.equal(summary.byCategory.sleep.checked, 3);
+});

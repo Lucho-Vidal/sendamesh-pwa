@@ -1,8 +1,9 @@
 /**
- * Servicio de Descarga y Caché de Tiles Topográficos Offline (OpenTopoMap / OSM).
+ * Servicio Universal de Mapas Topográficos Offline (IndexedDB + espejo Cache Storage).
  *
- * Usa Cache Storage dedicado ('sendamesh-map-tiles-v1') compartido con sw.js
- * y límites responsables de fair-use (máx. 600 tiles por zona, concurrencia 4).
+ * Almacena los tiles como Blob en IndexedDB ("map_tiles"), garantizando funcionamiento
+ * 100% compatible en celulares tanto en HTTPS (Firebase) como en pruebas locales HTTP,
+ * sin depender exclusivamente de window.caches.
  */
 
 import { db, STORES } from '../db/indexed-db.js';
@@ -29,6 +30,33 @@ export const TILE_PROVIDERS = {
     attribution: '© OpenStreetMap contributors (ODbL)'
   }
 };
+
+export const OFFLINE_TILE_DATA_URL =
+  'data:image/svg+xml;charset=UTF-8,' +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+      <rect width="256" height="256" fill="#EFECE4"/>
+      <path d="M0 64H256M0 128H256M0 192H256M64 0V256M128 0V256M192 0V256" stroke="#DDD8CA" stroke-width="1"/>
+      <text x="128" y="122" text-anchor="middle" fill="#8C9690" font-family="sans-serif" font-size="11" font-weight="600">Sin mapa offline aquí</text>
+      <text x="128" y="140" text-anchor="middle" fill="#9FA8A2" font-family="sans-serif" font-size="10">GPS y tracks GPX activos</text>
+    </svg>`
+  );
+
+/**
+ * Calcula un rectángulo geográfico { north, south, east, west } a partir de un centro y un radio en km.
+ */
+export function boundsFromCenterRadiusKm(lat, lon, radiusKm) {
+  const safeRadius = Math.max(1, Number(radiusKm) || 10);
+  const latDeg = safeRadius / 110.574;
+  const cosLat = Math.max(0.1, Math.cos((Number(lat) * Math.PI) / 180));
+  const lonDeg = safeRadius / (111.32 * cosLat);
+  return {
+    north: Math.min(85, Number((Number(lat) + latDeg).toFixed(5))),
+    south: Math.max(-85, Number((Number(lat) - latDeg).toFixed(5))),
+    east: Math.min(180, Number((Number(lon) + lonDeg).toFixed(5))),
+    west: Math.max(-180, Number((Number(lon) - lonDeg).toFixed(5)))
+  };
+}
 
 /**
  * Convierte latitud/longitud a coordenadas de tile Slippy Map (Web Mercator).
@@ -82,8 +110,36 @@ export function buildTileUrl(providerId, { z, x, y }) {
     .replace('{y}', String(y));
 }
 
+export async function getTileBlob(url) {
+  try {
+    const rec = await db.get(STORES.MAP_TILES, url);
+    if (rec?.blob) return rec.blob;
+  } catch {
+    // Continuar
+  }
+  if (typeof caches !== 'undefined') {
+    try {
+      const cache = await caches.open(TILE_CACHE_NAME);
+      const res = await cache.match(url);
+      if (res) return await res.blob();
+    } catch {
+      // Ignorar
+    }
+  }
+  return null;
+}
+
+export async function saveTileBlob(url, blob) {
+  await db.put(STORES.MAP_TILES, {
+    url,
+    blob,
+    size: blob.size || 0,
+    created_at: Date.now()
+  });
+}
+
 /**
- * Descarga los tiles de una zona y los almacena en Cache Storage para uso 100% offline.
+ * Descarga los tiles de una zona y los almacena en IndexedDB (universal en móvil/PC).
  */
 export async function downloadZone({
   name,
@@ -94,25 +150,30 @@ export async function downloadZone({
   onProgress,
   signal
 }) {
-  if (!('caches' in window)) {
-    throw new Error('Tu navegador no soporta Cache Storage para mapas offline.');
-  }
-
   const tiles = getTilesInBounds(bounds, minZoom, maxZoom);
   if (tiles.length === 0) {
     throw new Error('No hay tiles válidos en el área seleccionada.');
   }
   if (tiles.length > MAX_TILES_PER_BATCH) {
     throw new Error(
-      `El área seleccionada tiene ${tiles.length} tiles (máximo ${MAX_TILES_PER_BATCH} por lote para uso responsable). Acercá un poco el zoom o elegí menos niveles.`
+      `El área seleccionada tiene ${tiles.length} tiles (máximo ${MAX_TILES_PER_BATCH} por lote). Reducí el radio en km o el nivel de zoom.`
     );
   }
 
-  const cache = await caches.open(TILE_CACHE_NAME);
+  let cacheApi = null;
+  if (typeof caches !== 'undefined') {
+    try {
+      cacheApi = await caches.open(TILE_CACHE_NAME);
+    } catch {
+      cacheApi = null;
+    }
+  }
+
   let completed = 0;
   let downloaded = 0;
   let skipped = 0;
   let failed = 0;
+  let totalBytes = 0;
   let cursor = 0;
 
   async function worker() {
@@ -121,13 +182,19 @@ export async function downloadZone({
       const tile = tiles[cursor++];
       const url = buildTileUrl(providerId, tile);
       try {
-        const existing = await cache.match(url);
-        if (existing) {
+        const existing = await db.get(STORES.MAP_TILES, url);
+        if (existing?.blob) {
           skipped++;
+          totalBytes += existing.size || existing.blob.size || 0;
         } else {
           const res = await fetch(url, { mode: 'cors', signal });
           if (res.ok) {
-            await cache.put(url, res.clone());
+            const blob = await res.blob();
+            await saveTileBlob(url, blob);
+            if (cacheApi) {
+              cacheApi.put(url, new Response(blob, { headers: { 'Content-Type': blob.type || 'image/png' } })).catch(() => {});
+            }
+            totalBytes += blob.size || 0;
             downloaded++;
           } else {
             failed++;
@@ -167,7 +234,7 @@ export async function downloadZone({
     tileCount: tiles.length,
     downloaded,
     failed,
-    sizeKB: estimateDownloadSizeKB(tiles.length - failed),
+    sizeKB: Math.round(totalBytes / 1024) || estimateDownloadSizeKB(tiles.length - failed),
     created_at: new Date().toISOString()
   };
 
@@ -176,22 +243,90 @@ export async function downloadZone({
 }
 
 export async function getTileCacheStats() {
-  if (!('caches' in window)) return { tileCount: 0, estimatedMB: '0.0' };
-  const cache = await caches.open(TILE_CACHE_NAME);
-  const keys = await cache.keys();
-  const estMB = (keys.length * AVG_TILE_KB) / 1024;
-  return {
-    tileCount: keys.length,
-    estimatedMB: estMB.toFixed(1)
-  };
+  try {
+    const all = await db.getAll(STORES.MAP_TILES);
+    const totalBytes = all.reduce((sum, item) => sum + (item.size || item.blob?.size || 0), 0);
+    return {
+      tileCount: all.length,
+      estimatedMB: (totalBytes / (1024 * 1024)).toFixed(1)
+    };
+  } catch {
+    return { tileCount: 0, estimatedMB: '0.0' };
+  }
 }
 
 export async function clearTileCache() {
-  if ('caches' in window) {
-    await caches.delete(TILE_CACHE_NAME);
+  await db.clear(STORES.MAP_TILES);
+  await db.clear(STORES.OFFLINE_ZONES);
+  if (typeof caches !== 'undefined') {
+    try {
+      await caches.delete(TILE_CACHE_NAME);
+    } catch {
+      // Ignorar
+    }
   }
-  const zones = await db.getAll(STORES.OFFLINE_ZONES);
-  for (const z of zones) {
-    await db.delete(STORES.OFFLINE_ZONES, z.id);
+}
+
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function dataUrlToBlob(dataUrl) {
+  const res = await fetch(dataUrl);
+  return res.blob();
+}
+
+/**
+ * Exporta una zona descargada junto con sus tiles a un archivo .sendamesh-map.json portable (PC -> Celular).
+ */
+export async function exportOfflinePack(zone) {
+  const tiles = getTilesInBounds(zone.bounds, zone.minZoom, zone.maxZoom);
+  const packedTiles = [];
+  for (const t of tiles) {
+    const url = buildTileUrl(zone.providerId || 'opentopomap', t);
+    const blob = await getTileBlob(url);
+    if (blob) {
+      packedTiles.push({ url, dataUrl: await blobToDataUrl(blob) });
+    }
   }
+  return JSON.stringify({
+    format: 'sendamesh-map-pack-v1',
+    exported_at: new Date().toISOString(),
+    zone,
+    tiles: packedTiles
+  });
+}
+
+/**
+ * Importa un archivo .sendamesh-map.json generado en PC u otro dispositivo hacia IndexedDB local.
+ */
+export async function importOfflinePack(jsonText) {
+  const parsed = JSON.parse(jsonText);
+  if (parsed?.format !== 'sendamesh-map-pack-v1' || !Array.isArray(parsed.tiles) || !parsed.zone) {
+    throw new Error('Archivo inválido. Seleccioná un pack exportado desde SendaMesh (.json).');
+  }
+
+  let importedCount = 0;
+  for (const item of parsed.tiles) {
+    if (item.url && item.dataUrl) {
+      const blob = await dataUrlToBlob(item.dataUrl);
+      await saveTileBlob(item.url, blob);
+      importedCount++;
+    }
+  }
+
+  const zoneRecord = {
+    ...parsed.zone,
+    id: generateUUID(),
+    name: `${parsed.zone.name} (Importado)`,
+    tileCount: importedCount,
+    created_at: new Date().toISOString()
+  };
+  await db.put(STORES.OFFLINE_ZONES, zoneRecord);
+  return { zone: zoneRecord, importedCount };
 }

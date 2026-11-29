@@ -1,5 +1,5 @@
 /* SendaMesh Service Worker — Offline-First App Shell + Mapa Topográfico + Auto-Update */
-const APP_VERSION = 'sendamesh-v1.1.0';
+const APP_VERSION = 'sendamesh-v1.2.0';
 const CACHE_NAME = `app-shell-${APP_VERSION}`;
 const TILE_CACHE_NAME = 'sendamesh-map-tiles-v1';
 

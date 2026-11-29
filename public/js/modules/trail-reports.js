@@ -9,6 +9,7 @@ import { syncEngine } from '../db/sync-engine.js';
 import { supabase } from '../services/supabase-client.js';
 import { gpsManager } from '../services/gps-manager.js';
 import { bleMesh } from '../services/ble-mesh.js';
+import { setPendingMapFocus } from './offline-map.js';
 import {
   extractLatLon,
   formatCoords,
@@ -92,6 +93,17 @@ export async function renderTrailReports(container, { notify }) {
         </button>
       </div>
 
+      <details class="guide-box">
+        <summary>ℹ️ ¿Cómo usar Novedades de Sendero?</summary>
+        <div class="guide-body">
+          <ul>
+            <li><strong>Cargar sin señal:</strong> Tocá <em>+ Nuevo Reporte</em> en la montaña. Se guarda en tu teléfono y se sincroniza solo con Supabase al recuperar internet.</li>
+            <li><strong>Ubicar en el mapa:</strong> Usá el botón <em>🗺️ Ver en mapa</em> de cualquier tarjeta para ver el punto exacto sobre el mapa topográfico.</li>
+            <li><strong>Caducidad automática:</strong> Los reportes vencen según el plazo elegido (ej. 24 h para hielo/nieve) para evitar avisos viejos.</li>
+          </ul>
+        </div>
+      </details>
+
       ${showForm ? renderFormHtml(gps) : ''}
 
       <div class="filter-bar" role="tablist" aria-label="Filtrar reportes">
@@ -129,6 +141,21 @@ export async function renderTrailReports(container, { notify }) {
     btn.addEventListener('click', () => {
       activeCategory = btn.dataset.cat;
       renderTrailReports(container, { notify });
+    });
+  });
+
+  // Botón "Ver en mapa" por reporte
+  container.querySelectorAll('[data-map-report]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const rep = activeReports.find((r) => r.id === btn.dataset.mapReport);
+      if (!rep) return;
+      const coords = extractLatLon(rep.location);
+      if (!coords) {
+        notify('Este reporte no tiene coordenadas válidas', 'warning');
+        return;
+      }
+      setPendingMapFocus({ lat: coords.lat, lon: coords.lon, reportId: rep.id, zoom: 15 });
+      window.location.hash = '#map';
     });
   });
 
@@ -344,9 +371,16 @@ function renderReportCard(r, gps) {
 
       <div class="card-footer">
         <span class="muted small">${relativeTime(r.created_at)} · ${remainingDays(r.expires_at)}</span>
-        <button class="btn btn-xs btn-ghost" data-mesh-report="${r.id}" title="Preparar o transmitir por Mesh LoRa">
-          📡 Enviar por Mesh
-        </button>
+        <div class="action-row" style="gap:6px">
+          ${
+            coords
+              ? `<button class="btn btn-xs btn-outline" data-map-report="${r.id}" title="Ubicar este reporte en el mapa topográfico">🗺️ Ver en mapa</button>`
+              : ''
+          }
+          <button class="btn btn-xs btn-ghost" data-mesh-report="${r.id}" title="Preparar o transmitir por Mesh LoRa">
+            📡 Mesh
+          </button>
+        </div>
       </div>
     </article>
   `;

@@ -1,5 +1,10 @@
 /**
- * Módulo 6: Mapa Topográfico Offline (Leaflet Local + OpenTopoMap/OSM + Tracks .GPX + Capas SendaMesh).
+ * Módulo 6: Mapa Topográfico Offline v1.2.0
+ * - Capa Leaflet personalizada conectada a IndexedDB (funciona en móvil HTTP y HTTPS sin error Cache Storage)
+ * - Pantalla Completa universal (iOS/Android/PC + Esc)
+ * - Descargador por radio en km (5/10/15/25 km) con rectángulo visual y peso en MB en vivo
+ * - Exportar / Importar packs de mapa offline (PC -> Celular) + Importador .GPX
+ * - Foco automático desde Novedades de Sendero
  */
 
 import { db, STORES } from '../db/indexed-db.js';
@@ -7,11 +12,17 @@ import { gpsManager } from '../services/gps-manager.js';
 import {
   TILE_PROVIDERS,
   MAX_TILES_PER_BATCH,
+  OFFLINE_TILE_DATA_URL,
+  boundsFromCenterRadiusKm,
   getTilesInBounds,
   estimateDownloadSizeKB,
+  getTileBlob,
+  saveTileBlob,
   downloadZone,
   getTileCacheStats,
-  clearTileCache
+  clearTileCache,
+  exportOfflinePack,
+  importOfflinePack
 } from '../services/offline-tiles.js';
 import { parseGPX } from '../utils/gpx-parser.js';
 import {
@@ -29,6 +40,13 @@ const ZOOM_PRESETS = {
   cumbre: { label: 'Detalle cumbre (z12–15)', min: 12, max: 15 }
 };
 
+const QUICK_DESTINATIONS = [
+  { id: 'chalten', label: 'El Chaltén / Fitz Roy', lat: -49.3314, lon: -72.8863, zoom: 12 },
+  { id: 'frey', label: 'Bariloche / Ref. Frey', lat: -41.1965, lon: -71.4875, zoom: 12 },
+  { id: 'vallecitos', label: 'Vallecitos / Plata', lat: -32.976, lon: -69.349, zoom: 12 },
+  { id: 'champaqui', label: 'Cerro Champaquí', lat: -31.988, lon: -64.937, zoom: 12 }
+];
+
 const REPORT_ICONS = {
   WATER_SOURCE: { emoji: '💧', cls: 'marker-water' },
   HAZARD: { emoji: '⚠️', cls: 'marker-critical' },
@@ -42,10 +60,20 @@ const TRACK_COLORS = ['#D94E1F', '#1F5E48', '#1D5F8A', '#8E3B9E', '#B36B00'];
 let mapInstance = null;
 let currentProviderId = 'opentopomap';
 let currentZoomPreset = 'travesia';
+let currentRadiusKm = 10;
 let layerVisibility = { trails: true, radio: true, gpx: true };
 let activeAbortController = null;
 let lastViewCenter = null;
 let lastViewZoom = 12;
+let pendingMapFocus = null;
+let escHandler = null;
+
+/**
+ * Permite a otros módulos (ej. Novedades de Sendero) pedir que el mapa se centre en un punto/reporte.
+ */
+export function setPendingMapFocus(focus) {
+  pendingMapFocus = focus;
+}
 
 function escapeHtml(str) {
   return String(str || '')
@@ -65,13 +93,91 @@ function makeDivIcon(emoji, extraClass = '') {
   });
 }
 
+/**
+ * Capa Leaflet personalizada que lee primero de IndexedDB (funciona incluso sin Cache Storage / HTTP local)
+ * y guarda automáticamente cada tile descargado online.
+ */
+function createOfflineTileLayer(provider) {
+  const OfflineLayer = window.L.TileLayer.extend({
+    createTile(coords, done) {
+      const img = document.createElement('img');
+      img.alt = '';
+      img.setAttribute('role', 'presentation');
+      const url = this.getTileUrl(coords);
+
+      getTileBlob(url)
+        .then((blob) => {
+          if (blob) {
+            const objUrl = URL.createObjectURL(blob);
+            img.onload = () => {
+              URL.revokeObjectURL(objUrl);
+              done(null, img);
+            };
+            img.onerror = () => {
+              URL.revokeObjectURL(objUrl);
+              img.src = OFFLINE_TILE_DATA_URL;
+              done(null, img);
+            };
+            img.src = objUrl;
+            return;
+          }
+
+          if (!navigator.onLine) {
+            img.onload = () => done(null, img);
+            img.src = OFFLINE_TILE_DATA_URL;
+            return;
+          }
+
+          fetch(url, { mode: 'cors' })
+            .then((res) => (res.ok ? res.blob() : Promise.reject(new Error('HTTP'))))
+            .then((netBlob) => {
+              saveTileBlob(url, netBlob).catch(() => {});
+              const objUrl = URL.createObjectURL(netBlob);
+              img.onload = () => {
+                URL.revokeObjectURL(objUrl);
+                done(null, img);
+              };
+              img.src = objUrl;
+            })
+            .catch(() => {
+              img.onload = () => done(null, img);
+              img.src = OFFLINE_TILE_DATA_URL;
+            });
+        })
+        .catch(() => {
+          img.onload = () => done(null, img);
+          img.src = OFFLINE_TILE_DATA_URL;
+        });
+
+      return img;
+    }
+  });
+
+  return new OfflineLayer(provider.urlTemplate, {
+    maxZoom: provider.maxZoom,
+    attribution: provider.attribution,
+    crossOrigin: true
+  });
+}
+
 export async function renderOfflineMap(container, { notify }) {
-  // Limpiar instancia previa de Leaflet si el DOM se vuelve a renderizar
+  if (escHandler) {
+    window.removeEventListener('keydown', escHandler);
+    escHandler = null;
+  }
+  document.body.classList.remove('map-fullscreen-lock');
+
   if (mapInstance) {
     lastViewCenter = mapInstance.getCenter();
     lastViewZoom = mapInstance.getZoom();
     mapInstance.remove();
     mapInstance = null;
+  }
+
+  const focus = pendingMapFocus;
+  pendingMapFocus = null;
+  if (focus) {
+    layerVisibility.trails = true;
   }
 
   const gps = gpsManager.getStatus().position;
@@ -93,11 +199,12 @@ export async function renderOfflineMap(container, { notify }) {
         <div>
           <h1 class="view-title">Mapa Topográfico Offline</h1>
           <p class="view-subtitle">
-            Curvas de nivel OpenTopoMap / OSM descargables, tracks <code>.gpx</code> en IndexedDB y tu GPS (${escapeHtml(gps.label)}).
+            Curvas de nivel OpenTopoMap / OSM guardadas en IndexedDB, tracks <code>.gpx</code> y tu GPS (${escapeHtml(gps.label)}).
           </p>
         </div>
         <div class="action-row">
           <button id="btn-map-center-gps" class="btn btn-sm btn-primary">📍 Mi GPS</button>
+          <button id="btn-map-fullscreen" class="btn btn-sm btn-outline">⛶ Pantalla completa</button>
           <select id="sel-map-provider" class="map-select" aria-label="Capa base del mapa">
             ${Object.values(TILE_PROVIDERS)
               .map(
@@ -107,6 +214,25 @@ export async function renderOfflineMap(container, { notify }) {
               .join('')}
           </select>
         </div>
+      </div>
+
+      <details class="guide-box">
+        <summary>ℹ️ ¿Cómo usar el Mapa Offline y los Tracks .GPX?</summary>
+        <div class="guide-body">
+          <ol>
+            <li><strong>Mapa de fondo (tiles topográficos):</strong> Elegí un destino rápido o mové el mapa al centro de tu cerro, seleccioná un <strong>radio en km</strong> (verás el recuadro punteado naranja en el mapa) y mirá el peso en <strong>MB</strong> antes de tocar <em>Descargar esta zona</em>.</li>
+            <li><strong>¿Qué es un Track <code>.GPX</code>?</strong> Es un archivo liviano (50 KB–1 MB) que trae <strong>la línea exacta del sendero</strong> y sus waypoints. Podés descargarlo gratis desde <strong>Wikiloc, Waymarked Trails o el IGN</strong> y cargarlo aquí con <em>+ Importar .GPX</em>: funciona incluso si salís del área del mapa descargado.</li>
+            <li><strong>Pasar mapas de la PC al celular:</strong> Usá <em>Exportar pack</em> en una zona ya bajada en tu PC y luego <em>Importar pack</em> en tu teléfono.</li>
+          </ol>
+        </div>
+      </details>
+
+      <!-- Destinos rápidos -->
+      <div class="filter-bar">
+        ${QUICK_DESTINATIONS.map(
+          (d) =>
+            `<button class="chip" data-quick-dest="${d.id}">🏔️ ${escapeHtml(d.label)}</button>`
+        ).join('')}
       </div>
 
       <!-- Toggles de capas tácticas -->
@@ -121,12 +247,16 @@ export async function renderOfflineMap(container, { notify }) {
           🧵 Tracks GPX (${tracks.length})
         </button>
         <span class="chip" style="cursor:default">
-          💾 Caché: <strong class="mono">${cacheStats.tileCount}</strong> tiles (~${cacheStats.estimatedMB} MB)
+          💾 Guardados: <strong class="mono">${cacheStats.tileCount}</strong> tiles (${cacheStats.estimatedMB} MB)
         </span>
       </div>
 
-      <!-- Lienzo Leaflet -->
-      <div class="map-frame card">
+      <!-- Lienzo Leaflet (soporta modo pantalla completa) -->
+      <div id="map-frame" class="map-frame card">
+        <div class="map-floating-controls">
+          <button id="btn-fs-gps" class="btn btn-sm btn-primary">📍 Mi GPS</button>
+          <button id="btn-fs-exit" class="btn btn-sm btn-accent">✕ Salir pantalla completa</button>
+        </div>
         <div id="sendamesh-leaflet-map" class="leaflet-canvas" aria-label="Mapa topográfico interactivo"></div>
         <div class="map-statusbar mono small">
           <span id="map-cursor-info">Tocá cualquier punto del mapa para medir distancia y rumbo desde tu GPS</span>
@@ -135,18 +265,24 @@ export async function renderOfflineMap(container, { notify }) {
       </div>
 
       <div class="two-col-grid">
-        <!-- Panel Descargador de Zonas Offline -->
+        <!-- Panel Descargador de Zonas Offline por Radio -->
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">⬇️ Descargar Zona para Uso Sin Señal</h2>
-            ${
-              cacheStats.tileCount > 0
-                ? `<button id="btn-clear-tiles" class="btn btn-xs btn-ghost">Vaciar caché</button>`
-                : ''
-            }
+            <h2 class="card-title">⬇️ Descargar Zona Sin Señal</h2>
+            <div class="action-row" style="gap:6px">
+              <label class="btn btn-xs btn-ghost" style="cursor:pointer" title="Cargar pack exportado desde PC u otro celular">
+                📥 Importar pack
+                <input id="pack-import-input" type="file" accept=".json,application/json" hidden />
+              </label>
+              ${
+                cacheStats.tileCount > 0
+                  ? `<button id="btn-clear-tiles" class="btn btn-xs btn-ghost">Vaciar caché</button>`
+                  : ''
+              }
+            </div>
           </div>
           <p class="muted small">
-            Encuadrá tu valle o cerro en el mapa de arriba antes de salir de casa. Los mapas OpenTopoMap/OSM son libres y se guardan localmente (máx. ${MAX_TILES_PER_BATCH} tiles por lote).
+            El <strong>recuadro punteado naranja</strong> en el mapa indica el área exacta que se descargará alrededor del centro actual.
           </p>
 
           <div class="form-grid">
@@ -155,7 +291,16 @@ export async function renderOfflineMap(container, { notify }) {
               <input id="zone-name-input" type="text" placeholder="Ej. El Chaltén — Fitz Roy" />
             </label>
             <label class="field">
-              <span>Nivel de detalle</span>
+              <span>Radio desde el centro</span>
+              <select id="sel-radius-km">
+                <option value="5" ${currentRadiusKm === 5 ? 'selected' : ''}>5 km (Salida corta)</option>
+                <option value="10" ${currentRadiusKm === 10 ? 'selected' : ''}>10 km (Travesía estándar)</option>
+                <option value="15" ${currentRadiusKm === 15 ? 'selected' : ''}>15 km (Valle completo)</option>
+                <option value="25" ${currentRadiusKm === 25 ? 'selected' : ''}>25 km (Regional)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Nivel de detalle (zoom)</span>
               <select id="sel-zoom-preset">
                 ${Object.entries(ZOOM_PRESETS)
                   .map(
@@ -167,7 +312,18 @@ export async function renderOfflineMap(container, { notify }) {
             </label>
           </div>
 
-          <div id="zone-estimate-box" class="hint-box mono">Calculando tiles del encuadre actual...</div>
+          <div id="zone-estimate-box" class="result-panel">
+            <div>
+              <span class="result-label">Peso estimado del mapa</span>
+              <strong id="est-mb" class="result-value mono">— MB</strong>
+            </div>
+            <div>
+              <span class="result-label">Cantidad de tiles (máx. ${MAX_TILES_PER_BATCH})</span>
+              <strong id="est-tiles" class="result-value mono">—</strong>
+            </div>
+          </div>
+
+          <div id="zone-limit-warning" class="hint-box" hidden></div>
 
           <div id="zone-progress-wrap" class="progress-wrap" hidden>
             <div class="progress-track"><div id="zone-progress-bar" class="progress-bar" style="width:0%"></div></div>
@@ -175,7 +331,8 @@ export async function renderOfflineMap(container, { notify }) {
           </div>
 
           <div class="action-row">
-            <button id="btn-download-zone" class="btn btn-primary">Descargar esta zona offline</button>
+            <button id="btn-download-zone" class="btn btn-primary">⬇️ Descargar esta zona</button>
+            <button id="btn-fit-download-box" class="btn btn-ghost btn-sm">Encuadrar área</button>
             <button id="btn-cancel-zone" class="btn btn-outline" hidden>Cancelar</button>
           </div>
 
@@ -183,7 +340,7 @@ export async function renderOfflineMap(container, { notify }) {
             zones.length > 0
               ? `
             <div class="zone-list">
-              <span class="small"><strong>Zonas guardadas en el dispositivo (${zones.length})</strong></span>
+              <span class="small"><strong>Zonas descargadas en el dispositivo (${zones.length})</strong></span>
               ${zones
                 .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
                 .map(
@@ -193,7 +350,10 @@ export async function renderOfflineMap(container, { notify }) {
                     <strong>${escapeHtml(z.name)}</strong>
                     <div class="muted small mono">z${z.minZoom}–${z.maxZoom} · ${z.tileCount} tiles (~${(z.sizeKB / 1024).toFixed(1)} MB)</div>
                   </div>
-                  <button class="btn btn-xs btn-ghost" data-goto-zone="${z.id}">Ver</button>
+                  <div class="action-row" style="gap:4px">
+                    <button class="btn btn-xs btn-ghost" data-goto-zone="${z.id}">Ver</button>
+                    <button class="btn btn-xs btn-ghost" data-export-zone="${z.id}" title="Exportar archivo para pasar al celular">📤 Exportar</button>
+                  </div>
                 </div>
               `
                 )
@@ -214,7 +374,7 @@ export async function renderOfflineMap(container, { notify }) {
             </label>
           </div>
           <p class="muted small">
-            Cargá archivos <code>.gpx</code> desde tu teléfono (Wikiloc, IGN, reloj deportivo). Quedan guardados en IndexedDB y se ven incluso fuera de los tiles descargados.
+            Un archivo <code>.gpx</code> dibuja la ruta exacta del sendero sobre el mapa y calcula distancia + desnivel. Podés bajarlos gratis de <strong>Wikiloc</strong> o <strong>Waymarked Trails</strong> y cargarlos aquí.
           </p>
 
           <div class="node-list">
@@ -258,21 +418,20 @@ export async function renderOfflineMap(container, { notify }) {
     return;
   }
 
-  // Inicializar Leaflet
-  const startLat = lastViewCenter ? lastViewCenter.lat : gps.lat;
-  const startLon = lastViewCenter ? lastViewCenter.lng : gps.lon;
+  // Inicializar Leaflet con rueda de mouse y botones cómodos en PC
+  const startLat = focus ? focus.lat : lastViewCenter ? lastViewCenter.lat : gps.lat;
+  const startLon = focus ? focus.lon : lastViewCenter ? lastViewCenter.lng : gps.lon;
+  const startZoom = focus?.zoom || lastViewZoom;
+
   const map = window.L.map('sendamesh-leaflet-map', {
     zoomControl: true,
+    scrollWheelZoom: true,
     preferCanvas: true
-  }).setView([startLat, startLon], lastViewZoom);
+  }).setView([startLat, startLon], startZoom);
   mapInstance = map;
 
-  const provider = TILE_PROVIDERS[currentProviderId] || TILE_PROVIDERS.opentopomap;
-  const baseLayer = window.L.tileLayer(provider.urlTemplate, {
-    maxZoom: provider.maxZoom,
-    attribution: provider.attribution,
-    crossOrigin: true
-  }).addTo(map);
+  let provider = TILE_PROVIDERS[currentProviderId] || TILE_PROVIDERS.opentopomap;
+  let baseLayer = createOfflineTileLayer(provider).addTo(map);
 
   // Capa GPS usuario
   const gpsLayer = window.L.layerGroup().addTo(map);
@@ -286,22 +445,29 @@ export async function renderOfflineMap(container, { notify }) {
   );
   gpsMarker.addTo(gpsLayer);
 
-  // Capa Senderos (trail_reports)
+  // Capa Senderos (trail_reports) con mapa de referencias para abrir popup desde Novedades
   const trailsLayer = window.L.layerGroup();
+  const reportMarkersMap = new Map();
   activeReports.forEach((r) => {
     const coords = extractLatLon(r.location);
     if (!coords) return;
     const style = REPORT_ICONS[r.category] || { emoji: '📍', cls: 'marker-neutral' };
     const dist = haversineKm(gps.lat, gps.lon, coords.lat, coords.lon);
-    window.L.marker([coords.lat, coords.lon], { icon: makeDivIcon(style.emoji, style.cls) })
+    const marker = window.L.marker([coords.lat, coords.lon], { icon: makeDivIcon(style.emoji, style.cls) })
       .bindPopup(
         `<strong>${escapeHtml(r.trail_name)}</strong><br/>
          <span>${escapeHtml(r.description)}</span><br/>
          <span class="mono small">📏 ${formatDistance(dist)} ${r.elevation_masl ? `· ⛰️ ${r.elevation_masl} m` : ''}</span>`
       )
       .addTo(trailsLayer);
+    reportMarkersMap.set(r.id, marker);
   });
   if (layerVisibility.trails) trailsLayer.addTo(map);
+
+  // Abrir popup si venimos desde "Ver en mapa" en Novedades
+  if (focus?.reportId && reportMarkersMap.has(focus.reportId)) {
+    setTimeout(() => reportMarkersMap.get(focus.reportId)?.openPopup(), 180);
+  }
 
   // Capa Radio VHF / Mesh
   const radioLayer = window.L.layerGroup();
@@ -344,33 +510,75 @@ export async function renderOfflineMap(container, { notify }) {
   });
   if (layerVisibility.gpx) gpxLayer.addTo(map);
 
-  // Estimador en vivo de tiles del encuadre actual
-  const estimateBox = container.querySelector('#zone-estimate-box');
+  // Rectángulo visual del área de descarga por radio en km
+  let downloadRect = null;
+  const estMbEl = container.querySelector('#est-mb');
+  const estTilesEl = container.querySelector('#est-tiles');
+  const limitWarnEl = container.querySelector('#zone-limit-warning');
+  const btnDl = container.querySelector('#btn-download-zone');
   const zoomInfo = container.querySelector('#map-zoom-info');
-  const getMapBoundsObj = () => {
-    const b = map.getBounds();
-    return {
-      north: b.getNorth(),
-      south: b.getSouth(),
-      east: b.getEast(),
-      west: b.getWest()
-    };
+
+  const getDownloadBounds = () => {
+    const center = map.getCenter();
+    return boundsFromCenterRadiusKm(center.lat, center.lng, currentRadiusKm);
   };
 
   const updateEstimate = () => {
+    const bounds = getDownloadBounds();
     const preset = ZOOM_PRESETS[currentZoomPreset] || ZOOM_PRESETS.travesia;
-    const tiles = getTilesInBounds(getMapBoundsObj(), preset.min, preset.max);
+    const tiles = getTilesInBounds(bounds, preset.min, preset.max);
     const kb = estimateDownloadSizeKB(tiles.length);
     const mb = (kb / 1024).toFixed(1);
     const overLimit = tiles.length > MAX_TILES_PER_BATCH;
+
+    if (downloadRect) map.removeLayer(downloadRect);
+    downloadRect = window.L.rectangle(
+      [
+        [bounds.south, bounds.west],
+        [bounds.north, bounds.east]
+      ],
+      {
+        color: overLimit ? '#b82925' : '#D94E1F',
+        weight: 2,
+        dashArray: '6, 6',
+        fillOpacity: 0.06,
+        interactive: false
+      }
+    ).addTo(map);
+
     zoomInfo.textContent = `Zoom: ${map.getZoom()}`;
-    estimateBox.innerHTML = overLimit
-      ? `⚠️ Encuadre actual: <strong>${tiles.length} tiles</strong> (máx. ${MAX_TILES_PER_BATCH}). Acercá un poco el mapa para descargar.`
-      : `Encuadre actual (${preset.label}): <strong>${tiles.length} tiles</strong> (~${mb} MB)`;
+    estMbEl.textContent = `~${mb} MB`;
+    estTilesEl.textContent = `${tiles.length} tiles`;
+
+    if (overLimit) {
+      limitWarnEl.hidden = false;
+      limitWarnEl.textContent = `⚠️ Supera el límite de ${MAX_TILES_PER_BATCH} tiles. Elegí un radio menor (ej. 5 o 10 km) o zoom Regional/Travesía.`;
+      btnDl.disabled = true;
+    } else {
+      limitWarnEl.hidden = true;
+      btnDl.disabled = false;
+    }
   };
 
   map.on('moveend zoomend', updateEstimate);
   updateEstimate();
+
+  // Pantalla Completa universal (iOS/Android/PC)
+  const mapFrame = container.querySelector('#map-frame');
+  const setFullscreen = (enable) => {
+    mapFrame.classList.toggle('is-fullscreen', enable);
+    document.body.classList.toggle('map-fullscreen-lock', enable);
+    setTimeout(() => map.invalidateSize(), 60);
+  };
+
+  container.querySelector('#btn-map-fullscreen')?.addEventListener('click', () => setFullscreen(true));
+  container.querySelector('#btn-fs-exit')?.addEventListener('click', () => setFullscreen(false));
+  escHandler = (e) => {
+    if (e.key === 'Escape' && mapFrame.classList.contains('is-fullscreen')) {
+      setFullscreen(false);
+    }
+  };
+  window.addEventListener('keydown', escHandler);
 
   // Toque en el mapa -> medir distancia y rumbo desde el GPS
   map.on('click', (e) => {
@@ -385,23 +593,47 @@ export async function renderOfflineMap(container, { notify }) {
       .openOn(map);
   });
 
-  // Eventos UI
-  container.querySelector('#btn-map-center-gps')?.addEventListener('click', () => {
+  // Botones Mi GPS
+  const centerOnGps = () => {
     const cur = gpsManager.getStatus().position;
     map.setView([cur.lat, cur.lon], Math.max(map.getZoom(), 13));
     gpsMarker.setLatLng([cur.lat, cur.lon]).openPopup();
+  };
+  container.querySelector('#btn-map-center-gps')?.addEventListener('click', centerOnGps);
+  container.querySelector('#btn-fs-gps')?.addEventListener('click', centerOnGps);
+
+  // Destinos rápidos
+  container.querySelectorAll('[data-quick-dest]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const dest = QUICK_DESTINATIONS.find((d) => d.id === btn.dataset.quickDest);
+      if (!dest) return;
+      map.setView([dest.lat, dest.lon], dest.zoom);
+      const nameInput = container.querySelector('#zone-name-input');
+      if (nameInput && !nameInput.value) nameInput.value = dest.label;
+    });
   });
 
+  // Cambio de proveedor (recrea OfflineTileLayer)
   container.querySelector('#sel-map-provider')?.addEventListener('change', (e) => {
     currentProviderId = e.target.value;
-    const nextProv = TILE_PROVIDERS[currentProviderId];
-    baseLayer.setUrl(nextProv.urlTemplate);
-    notify(`Capa cambiada a ${nextProv.name}`, 'info');
+    provider = TILE_PROVIDERS[currentProviderId];
+    map.removeLayer(baseLayer);
+    baseLayer = createOfflineTileLayer(provider).addTo(map);
+    notify(`Capa cambiada a ${provider.name}`, 'info');
+  });
+
+  container.querySelector('#sel-radius-km')?.addEventListener('change', (e) => {
+    currentRadiusKm = Number(e.target.value) || 10;
+    updateEstimate();
   });
 
   container.querySelector('#sel-zoom-preset')?.addEventListener('change', (e) => {
     currentZoomPreset = e.target.value;
     updateEstimate();
+  });
+
+  container.querySelector('#btn-fit-download-box')?.addEventListener('click', () => {
+    if (downloadRect) map.fitBounds(downloadRect.getBounds(), { padding: [20, 20] });
   });
 
   container.querySelectorAll('[data-layer]').forEach((btn) => {
@@ -415,8 +647,7 @@ export async function renderOfflineMap(container, { notify }) {
     });
   });
 
-  // Descargar zona offline
-  const btnDl = container.querySelector('#btn-download-zone');
+  // Descargar zona offline a IndexedDB
   const btnCancel = container.querySelector('#btn-cancel-zone');
   const progWrap = container.querySelector('#zone-progress-wrap');
   const progBar = container.querySelector('#zone-progress-bar');
@@ -439,8 +670,8 @@ export async function renderOfflineMap(container, { notify }) {
 
     try {
       const zone = await downloadZone({
-        name: nameInput || `Zona ${new Date().toLocaleDateString('es-AR')}`,
-        bounds: getMapBoundsObj(),
+        name: nameInput || `Zona ${currentRadiusKm} km (${new Date().toLocaleDateString('es-AR')})`,
+        bounds: getDownloadBounds(),
         minZoom: preset.min,
         maxZoom: preset.max,
         providerId: currentProviderId,
@@ -450,7 +681,7 @@ export async function renderOfflineMap(container, { notify }) {
           progText.textContent = `${percent}% (${completed}/${total} tiles)`;
         }
       });
-      notify(`¡Zona "${zone.name}" lista offline! (${zone.downloaded} tiles bajados)`, 'success');
+      notify(`¡Zona "${zone.name}" lista offline! (${zone.downloaded} tiles nuevos guardados)`, 'success');
       renderOfflineMap(container, { notify });
     } catch (err) {
       notify(err.message, 'error');
@@ -461,17 +692,15 @@ export async function renderOfflineMap(container, { notify }) {
     }
   });
 
-  btnCancel?.addEventListener('click', () => {
-    activeAbortController?.abort();
-  });
+  btnCancel?.addEventListener('click', () => activeAbortController?.abort());
 
   container.querySelector('#btn-clear-tiles')?.addEventListener('click', async () => {
     await clearTileCache();
-    notify('Caché de tiles topográficos vaciado', 'info');
+    notify('Caché de mapas offline vaciado', 'info');
     renderOfflineMap(container, { notify });
   });
 
-  // Ir a zona guardada
+  // Ir a zona / Exportar pack PC -> Celular
   container.querySelectorAll('[data-goto-zone]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const z = zones.find((item) => item.id === btn.dataset.gotoZone);
@@ -481,6 +710,42 @@ export async function renderOfflineMap(container, { notify }) {
         [z.bounds.north, z.bounds.east]
       ]);
     });
+  });
+
+  container.querySelectorAll('[data-export-zone]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const z = zones.find((item) => item.id === btn.dataset.exportZone);
+      if (!z) return;
+      notify('Empaquetando tiles offline...', 'info');
+      try {
+        const jsonStr = await exportOfflinePack(z);
+        const blob = new Blob([jsonStr], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `sendamesh-${z.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+        notify('Pack exportado. Copialo a tu celular e importalo desde Mapa.', 'success');
+      } catch (err) {
+        notify(`Error al exportar pack: ${err.message}`, 'error');
+      }
+    });
+  });
+
+  // Importar pack de mapa offline
+  container.querySelector('#pack-import-input')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      notify('Importando mapa offline...', 'info');
+      const text = await file.text();
+      const res = await importOfflinePack(text);
+      notify(`¡Importados ${res.importedCount} tiles de "${res.zone.name}"!`, 'success');
+      renderOfflineMap(container, { notify });
+    } catch (err) {
+      notify(err.message, 'error');
+    }
   });
 
   // Importar archivo .GPX

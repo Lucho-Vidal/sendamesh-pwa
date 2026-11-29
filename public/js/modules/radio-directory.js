@@ -86,6 +86,21 @@ export async function renderRadioDirectory(container, { notify }) {
         </div>
       </div>
 
+      <details class="guide-box">
+        <summary>ℹ️ Guía para principiantes: ¿Qué es una repetidora y Reglamento de Radio?</summary>
+        <div class="guide-body">
+          <p><strong>¿Qué es una repetidora?</strong> Es una estación ubicada en la cima de un cerro que recibe la señal débil de tu handy y la retransmite con mucha potencia hacia valles, refugios y equipos de rescate.</p>
+          <ul>
+            <li><strong>RX Montañista (TX Rep):</strong> es la frecuencia donde <em>escuchás</em> en tu handy.</li>
+            <li><strong>TX Montañista (RX Rep) y Offset:</strong> es la frecuencia donde <em>transmitís</em> (la diferencia suele ser <code>-0.600</code> o <code>+0.600 MHz</code>). Si dice <em>Simplex</em>, se transmite y escucha en la misma frecuencia.</li>
+            <li><strong>Subtono (CTCSS / DCS):</strong> es una "llave" silenciosa que abre la repetidora (ej. <code>123.0 Hz</code>). Sin configurarlo en tu handy, la repetidora te escuchará pero no retransmitirá.</li>
+          </ul>
+          <div class="warning-callout">
+            <strong>⚠️ Reglamento y Uso Responsable:</strong> Las frecuencias de Parques Nacionales, Defensa Civil y Comisiones de Auxilio son <strong>exclusivas para emergencias reales o comunicados autorizados</strong>. Emitir falsas alarmas o interferir frecuencias de rescate es peligroso y está penado por ley (ENACOM). Escuchá siempre antes de hablar, mantené los mensajes breves e indicá tu nombre, ubicación y situación.
+          </div>
+        </div>
+      </details>
+
       ${activeSubTab === 'vhf' ? renderVhfView(enriched, gps) : renderMeshView(meshStatus, gps)}
     </section>
   `;
@@ -459,19 +474,89 @@ function bindMeshEvents(container, { notify }) {
     renderRadioDirectory(container, { notify });
   });
 
-  container.querySelector('#btn-mesh-sos')?.addEventListener('click', async () => {
-    const entry = await bleMesh.sendPacket({
-      type: 'SOS',
-      callsign: supabase.getUser()?.user_metadata?.callsign || 'SOS-SM',
-      message: 'EMERGENCIA EN MONTAÑA - SOLICITO ASISTENCIA'
+  container.querySelector('#btn-mesh-sos')?.addEventListener('click', () => {
+    const pos = gpsManager.getStatus().position;
+    const defaultCall = supabase.getUser()?.user_metadata?.callsign || 'SOS-SM';
+    const backdrop = document.getElementById('modal-backdrop');
+    const dialog = document.getElementById('modal-dialog');
+    if (!backdrop || !dialog) return;
+
+    dialog.innerHTML = `
+      <div class="card-header">
+        <h2 class="card-title text-danger">🆘 Confirmar Transmisión de Emergencia</h2>
+        <button class="btn btn-xs btn-ghost" id="sos-close">✕</button>
+      </div>
+      <div class="warning-callout">
+        <strong>⚠️ Advertencia de uso responsable:</strong> Las alertas SOS activan protocolos de auxilio en montaña. <strong>Nunca envíes un SOS real por error o juego.</strong> Si solo estás probando tu radio Mesh, seleccioná <em>Prueba de radio (TEST)</em>.
+      </div>
+      <div class="hint-box mono small">
+        Posición a enviar: ${pos.lat.toFixed(4)}, ${pos.lon.toFixed(4)} (${pos.elevation || '—'} msnm)<br/>
+        Indicativo: ${escapeHtml(defaultCall)}
+      </div>
+      <label class="field">
+        <span>Tipo de emisión</span>
+        <select id="sos-mode-select">
+          <option value="TEST">🧪 Prueba de radio en canal privado (TEST)</option>
+          <option value="SOS">🆘 EMERGENCIA REAL — SOLICITO AUXILIO (SOS)</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Detalle breve (máx. 80 caracteres)</span>
+        <input id="sos-detail-input" type="text" maxlength="80" value="Prueba de enlace SendaMesh" />
+      </label>
+      <label class="checkbox-field">
+        <input id="sos-confirm-check" type="checkbox" />
+        <span>Confirmo que revisé el tipo de alerta y quiero emitirla ahora.</span>
+      </label>
+      <div class="action-row">
+        <button id="sos-cancel-btn" class="btn btn-outline">Cancelar</button>
+        <button id="sos-send-btn" class="btn btn-danger" disabled>Emitir alerta</button>
+      </div>
+    `;
+    backdrop.hidden = false;
+
+    const closeSos = () => {
+      backdrop.hidden = true;
+    };
+    const modeSel = dialog.querySelector('#sos-mode-select');
+    const detailIn = dialog.querySelector('#sos-detail-input');
+    const check = dialog.querySelector('#sos-confirm-check');
+    const sendBtn = dialog.querySelector('#sos-send-btn');
+
+    modeSel.addEventListener('change', () => {
+      detailIn.value =
+        modeSel.value === 'SOS'
+          ? 'EMERGENCIA EN MONTAÑA - SOLICITO ASISTENCIA'
+          : 'Prueba de enlace SendaMesh';
     });
-    notify(
-      entry.transmitted
-        ? '¡Alerta SOS transmitida por radio Mesh!'
-        : 'Paquete SOS generado en consola Mesh (vinculá un nodo BLE para transmitir por aire)',
-      'warning'
-    );
-    renderRadioDirectory(container, { notify });
+    check.addEventListener('change', () => {
+      sendBtn.disabled = !check.checked;
+    });
+    dialog.querySelector('#sos-close')?.addEventListener('click', closeSos);
+    dialog.querySelector('#sos-cancel-btn')?.addEventListener('click', closeSos);
+
+    sendBtn.addEventListener('click', async () => {
+      const mode = modeSel.value === 'SOS' ? 'SOS' : 'TXT';
+      const msg =
+        modeSel.value === 'SOS'
+          ? detailIn.value.trim() || 'EMERGENCIA EN MONTAÑA'
+          : `[TEST] ${detailIn.value.trim() || 'Prueba de radio'}`;
+      const entry = await bleMesh.sendPacket({
+        type: mode,
+        callsign: defaultCall,
+        message: msg
+      });
+      closeSos();
+      notify(
+        entry.transmitted
+          ? mode === 'SOS'
+            ? '¡Alerta SOS transmitida por radio Mesh!'
+            : 'Paquete de prueba TEST transmitido por radio Mesh'
+          : `Paquete ${modeSel.value} generado offline (${entry.bytes} B) — vinculá un nodo BLE para emitir`,
+        mode === 'SOS' ? 'warning' : 'success'
+      );
+      renderRadioDirectory(container, { notify });
+    });
   });
 
   container.querySelector('#mesh-send-form')?.addEventListener('submit', async (e) => {

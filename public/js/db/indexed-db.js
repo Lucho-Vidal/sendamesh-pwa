@@ -3,7 +3,7 @@
  */
 
 const DB_NAME = 'sendamesh_db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 export const STORES = {
   TRAIL_REPORTS: 'trail_reports',
@@ -13,7 +13,8 @@ export const STORES = {
   SYNC_QUEUE: 'sync_queue',
   APP_META: 'app_meta',
   GPX_TRACKS: 'gpx_tracks',
-  OFFLINE_ZONES: 'offline_zones'
+  OFFLINE_ZONES: 'offline_zones',
+  MAP_TILES: 'map_tiles'
 };
 
 let dbPromise = null;
@@ -56,6 +57,9 @@ export function openDB() {
       if (!db.objectStoreNames.contains(STORES.OFFLINE_ZONES)) {
         const s = db.createObjectStore(STORES.OFFLINE_ZONES, { keyPath: 'id' });
         s.createIndex('created_at', 'created_at', { unique: false });
+      }
+      if (!db.objectStoreNames.contains(STORES.MAP_TILES)) {
+        db.createObjectStore(STORES.MAP_TILES, { keyPath: 'url' });
       }
     };
 
@@ -105,6 +109,10 @@ export const db = {
 
   async delete(storeName, key) {
     return runTx(storeName, 'readwrite', (store) => store.delete(key));
+  },
+
+  async clear(storeName) {
+    return runTx(storeName, 'readwrite', (store) => store.clear());
   },
 
   async count(storeName) {
