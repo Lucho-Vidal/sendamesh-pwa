@@ -1,5 +1,6 @@
 {
   "hosting": {
+    "site": "sendamesh",
     "public": "public",
     "ignore": [
       "firebase.json",
