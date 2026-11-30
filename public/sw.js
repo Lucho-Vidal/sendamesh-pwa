@@ -1,5 +1,5 @@
 /* SendaMesh Service Worker — Offline-First App Shell + Network-First JS/CSS (sin Ctrl+F5) */
-const APP_VERSION = 'sendamesh-v1.4.1';
+const APP_VERSION = 'sendamesh-v1.4.2';
 const CACHE_NAME = `app-shell-${APP_VERSION}`;
 const TILE_CACHE_NAME = 'sendamesh-map-tiles-v1';
 

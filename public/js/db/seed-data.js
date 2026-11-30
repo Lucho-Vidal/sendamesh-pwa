@@ -3,6 +3,7 @@
  */
 
 import { db, STORES } from './indexed-db.js';
+import { isSupabaseConfigured } from '../config.js';
 
 const now = Date.now();
 const DAY = 24 * 60 * 60 * 1000;
@@ -181,6 +182,19 @@ export const SEED_FEEDBACK = [
 ];
 
 export async function ensureSeedData() {
+  // En producción (con Supabase configurado): nunca inyectar datos demo y limpiar
+  // cualquier registro de ejemplo que haya quedado cacheado de pruebas previas.
+  if (isSupabaseConfigured()) {
+    const purged = await db.getMeta('demo_purged_v1');
+    if (!purged) {
+      for (const r of SEED_REPEATERS) await db.delete(STORES.RADIO_REPEATERS, r.id);
+      for (const t of SEED_TRAIL_REPORTS) await db.delete(STORES.TRAIL_REPORTS, t.id);
+      for (const f of SEED_FEEDBACK) await db.delete(STORES.COMMUNITY_FEEDBACK, f.id);
+      await db.setMeta('demo_purged_v1', true);
+    }
+    return;
+  }
+
   const seeded = await db.getMeta('seeded_v1');
   if (seeded) return;
 

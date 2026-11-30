@@ -87,31 +87,19 @@ class BLEMeshService {
     this.channel = APP_CONFIG.MESH_DEFAULTS.CHANNEL_NAME;
     this.preset = APP_CONFIG.MESH_DEFAULTS.PRESET;
     this.messages = this._loadMessages();
-    this.nodes = [
-      { id: '!a1b2c3d4', name: 'NODO-FITZROY-RPT', role: 'ROUTER', snr: 8.5, rssi: -89, hops: 0, battery: 94, lastHeard: 'Hace 4 min' },
-      { id: '!9f8e7d6c', name: 'REF-FREY-LORA', role: 'REPEATER', snr: 5.2, rssi: -102, hops: 1, battery: 82, lastHeard: 'Hace 12 min' },
-      { id: '!44aa22bb', name: 'LU4-PATAGONIA', role: 'CLIENT', snr: 1.8, rssi: -111, hops: 2, battery: 67, lastHeard: 'Hace 28 min' }
-    ];
+    this.nodes = [];
   }
 
   _loadMessages() {
     try {
       const raw = localStorage.getItem(MESH_LOG_KEY);
-      if (raw) return JSON.parse(raw);
+      if (raw) {
+        return JSON.parse(raw).filter((m) => m.id !== 'seed-mesh-1');
+      }
     } catch {
       // Ignorar
     }
-    return [
-      {
-        id: 'seed-mesh-1',
-        direction: 'RX',
-        from: 'NODO-FITZROY-RPT',
-        type: 'WTR',
-        payload: 'SM|WTR|FITZROY|-49.2761,-72.9712,760m|Arroyo Poincenot con buen caudal',
-        timestamp: Date.now() - 1000 * 60 * 35,
-        hops: 1
-      }
-    ];
+    return [];
   }
 
   _saveMessages() {
