@@ -63,11 +63,12 @@ export async function renderDispatch(container, { notify }) {
       </div>
 
       <details class="guide-box">
-        <summary>ℹ️ ¿Qué es el Dead-Drop y cómo usar el QR de Rescate?</summary>
+        <summary>ℹ️ ¿Qué es el Dead-Drop, cómo funciona el QR y quién puede ver mi Plan?</summary>
         <div class="guide-body">
           <ul>
+            <li><strong>🔒 100% Privado (solo vos lo ves):</strong> tu Plan de Marcha se guarda en tu teléfono (offline) y se sincroniza en tu cuenta de Supabase protegido por seguridad RLS. <strong>Ningún otro usuario puede ver</strong> tus fechas de salida, dónde acampás ni tus notas médicas.</li>
             <li><strong>Dead-Drop (Hora límite):</strong> es la hora máxima en la que prometés avisar que bajaste bien. Si se cumple sin novedades, tu contacto de emergencia sabe que debe dar aviso a rescate.</li>
-            <li><strong>Código QR Offline:</strong> se genera sin internet y concentra tu ficha (integrantes, color de carpa, canal VHF y hora límite) para escanear en un puesto de guardaparques o enviar captura antes de salir.</li>
+            <li><strong>Cómo compartirlo antes de salir:</strong> usá el <strong>Código QR Offline</strong> (para escanear en un puesto de guardaparques o mandar captura) o el botón <em>Copiar aviso SMS</em> para enviarlo por WhatsApp/SMS a tu familia o amigos antes de perder señal.</li>
             <li><strong>Al volver:</strong> marcá <em>✓ Llegué bien</em> para cerrar el plan.</li>
           </ul>
         </div>
