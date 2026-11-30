@@ -6,7 +6,8 @@ import { db, STORES } from '../db/indexed-db.js';
 import { syncEngine } from '../db/sync-engine.js';
 import { supabase } from '../services/supabase-client.js';
 import { gpsManager } from '../services/gps-manager.js';
-import { bleMesh } from '../services/ble-mesh.js';
+import { bleMesh, parseMeshPacket } from '../services/ble-mesh.js';
+import { setPendingMapFocus } from './offline-map.js';
 import {
   bearingToCardinal,
   calculateBearing,
@@ -322,9 +323,12 @@ function renderMeshView(mesh, gps) {
         <div class="card">
           <h3 class="card-title">Nodos Mesh detectados (${mesh.nodes.length})</h3>
           <div class="node-list">
-            ${mesh.nodes
-              .map(
-                (n) => `
+            ${
+              mesh.nodes.length === 0
+                ? `<div class="empty-state small">Sin nodos detectados aún. Vinculá tu radio Meshtastic BLE para escuchar nodos cercanos.</div>`
+                : mesh.nodes
+                    .map(
+                      (n) => `
               <div class="node-row">
                 <div>
                   <strong class="mono">${escapeHtml(n.name)}</strong>
@@ -336,28 +340,43 @@ function renderMeshView(mesh, gps) {
                 </div>
               </div>
             `
-              )
-              .join('')}
+                    )
+                    .join('')
+            }
           </div>
         </div>
 
         <div class="card">
           <h3 class="card-title">Tráfico de paquetes Mesh</h3>
           <div class="packet-log">
-            ${mesh.messages
-              .slice(0, 10)
-              .map(
-                (m) => `
+            ${
+              mesh.messages.length === 0
+                ? `<div class="empty-state small">Todavía no se enviaron ni recibieron paquetes Mesh. Todo SOS o POS con coordenadas aparecerá automáticamente en el Mapa.</div>`
+                : mesh.messages
+                    .slice(0, 10)
+                    .map((m) => {
+                      const pkt = parseMeshPacket(m.payload);
+                      const hasCoords =
+                        pkt && typeof pkt.lat === 'number' && typeof pkt.lon === 'number' && !Number.isNaN(pkt.lat);
+                      return `
               <div class="packet-row packet-${m.direction.toLowerCase()}">
                 <div class="packet-head">
                   <span class="badge ${m.type === 'SOS' ? 'badge-critical' : 'badge-mesh'}">${m.direction} · ${m.type}</span>
-                  <span class="muted small">${new Date(m.timestamp).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}</span>
+                  <div class="action-row" style="gap:6px">
+                    ${
+                      hasCoords
+                        ? `<button class="btn btn-xs btn-outline" data-mesh-map="${m.id}">🗺️ Ver en mapa</button>`
+                        : ''
+                    }
+                    <span class="muted small">${new Date(m.timestamp).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}</span>
+                  </div>
                 </div>
                 <code class="packet-payload">${escapeHtml(m.payload)}</code>
               </div>
-            `
-              )
-              .join('')}
+            `;
+                    })
+                    .join('')
+            }
           </div>
         </div>
       </div>
@@ -574,5 +593,16 @@ function bindMeshEvents(container, { notify }) {
       'success'
     );
     renderRadioDirectory(container, { notify });
+  });
+
+  container.querySelectorAll('[data-mesh-map]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const msg = bleMesh.getStatus().messages.find((m) => m.id === btn.dataset.meshMap);
+      if (!msg) return;
+      const pkt = parseMeshPacket(msg.payload);
+      if (!pkt || typeof pkt.lat !== 'number' || typeof pkt.lon !== 'number') return;
+      setPendingMapFocus({ lat: pkt.lat, lon: pkt.lon, meshPacketId: msg.id, zoom: 15 });
+      window.location.hash = '#map';
+    });
   });
 }

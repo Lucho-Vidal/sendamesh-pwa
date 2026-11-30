@@ -11,6 +11,7 @@ import { db, STORES } from '../db/indexed-db.js';
 import { syncEngine } from '../db/sync-engine.js';
 import { supabase } from '../services/supabase-client.js';
 import { gpsManager } from '../services/gps-manager.js';
+import { bleMesh, parseMeshPacket } from '../services/ble-mesh.js';
 import { compass, computeTrackNavigation } from '../services/trail-navigator.js';
 import {
   TILE_PROVIDERS,
@@ -515,8 +516,9 @@ export async function renderOfflineMap(container, { notify }) {
     setTimeout(() => reportMarkersMap.get(focus.reportId)?.openPopup(), 180);
   }
 
-  // Capa Radio VHF / Mesh
+  // Capa Radio VHF / Mesh (Repetidoras + Paquetes Mesh SOS/POS/WTR recibidos y enviados)
   const radioLayer = window.L.layerGroup();
+  const meshMarkersMap = new Map();
   repeaters.forEach((rep) => {
     const coords = extractLatLon(rep.location);
     if (!coords) return;
@@ -533,7 +535,42 @@ export async function renderOfflineMap(container, { notify }) {
       )
       .addTo(radioLayer);
   });
+
+  // Paquetes Mesh LoRa con coordenadas (SOS, POS, WTR, TXT)
+  const meshMessages = bleMesh.getStatus().messages || [];
+  meshMessages.forEach((m) => {
+    const pkt = parseMeshPacket(m.payload);
+    if (!pkt || typeof pkt.lat !== 'number' || typeof pkt.lon !== 'number' || Number.isNaN(pkt.lat) || Number.isNaN(pkt.lon)) {
+      return;
+    }
+    const dist = haversineKm(gps.lat, gps.lon, pkt.lat, pkt.lon);
+    const brng = calculateBearing(gps.lat, gps.lon, pkt.lat, pkt.lon);
+    const isSos = pkt.type === 'SOS';
+    const emoji = isSos ? '🆘' : pkt.type === 'POS' ? '📡' : pkt.type === 'WTR' ? '💧' : '💬';
+    const cls = isSos ? 'marker-critical' : 'marker-mesh';
+    const timeStr = new Date(m.timestamp).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
+
+    const marker = window.L.marker([pkt.lat, pkt.lon], {
+      icon: makeDivIcon(emoji, cls),
+      zIndexOffset: isSos ? 900 : 400
+    })
+      .bindPopup(
+        `<strong>${emoji} Mesh ${m.direction} · ${escapeHtml(pkt.type)} (${escapeHtml(pkt.callsign)})</strong><br/>
+         <span>${escapeHtml(pkt.message || 'Baliza de posición')}</span><br/>
+         <span class="mono small">🕒 ${timeStr} · ${formatDistance(dist)} (${brng}° ${bearingToCardinal(brng)})${
+          pkt.elevation ? ` · ⛰️ ${pkt.elevation} m` : ''
+        }</span>`
+      )
+      .addTo(radioLayer);
+    meshMarkersMap.set(m.id, marker);
+  });
+
+  if (focus?.meshPacketId) layerVisibility.radio = true;
   if (layerVisibility.radio) radioLayer.addTo(map);
+
+  if (focus?.meshPacketId && meshMarkersMap.has(focus.meshPacketId)) {
+    setTimeout(() => meshMarkersMap.get(focus.meshPacketId)?.openPopup(), 180);
+  }
 
   // Capa Tracks GPX
   const gpxLayer = window.L.layerGroup();

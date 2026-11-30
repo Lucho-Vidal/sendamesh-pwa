@@ -616,7 +616,7 @@ async function boot() {
     }
   });
   window.addEventListener('sendamesh:mesh-updated', () => {
-    if (currentRoute === 'radio') navigate(currentRoute);
+    if (currentRoute === 'radio' || currentRoute === 'map') navigate(currentRoute);
   });
   window.addEventListener('sendamesh:data-updated', () => navigate(currentRoute));
   window.addEventListener('sendamesh:auth-changed', updateAuthBadge);

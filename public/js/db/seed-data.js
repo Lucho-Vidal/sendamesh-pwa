@@ -83,6 +83,36 @@ export const SEED_REPEATERS = [
     organization: 'Defensa Civil / Patrulla de Rescate',
     operational_status: 'ACTIVE',
     verified_at: new Date(now - 2 * DAY).toISOString()
+  },
+  {
+    id: '11111111-1111-4111-8111-111111111106',
+    name: 'Repetidora PN Lanín — Emergencias',
+    zone: 'Parque Nacional Lanín - Neuquén',
+    tx_freq: 150.395,
+    rx_freq: 150.395,
+    offset_mhz: 0.0,
+    subtone_type: 'NONE',
+    subtone_val: null,
+    location: { type: 'Point', coordinates: [-71.3530, -40.1579] },
+    elevation_masl: 1620,
+    organization: 'Administración de Parques Nacionales (ICE Lanín)',
+    operational_status: 'ACTIVE',
+    verified_at: new Date(now - 2 * DAY).toISOString()
+  },
+  {
+    id: '11111111-1111-4111-8111-111111111107',
+    name: 'Repetidora Cerro Martial — CAU',
+    zone: 'Ushuaia - Tierra del Fuego',
+    tx_freq: 146.88,
+    rx_freq: 146.28,
+    offset_mhz: -0.6,
+    subtone_type: 'CTCSS',
+    subtone_val: '100.0',
+    location: { type: 'Point', coordinates: [-68.3950, -54.7810] },
+    elevation_masl: 1050,
+    organization: 'Club Andino Ushuaia / Comisión de Auxilio',
+    operational_status: 'ACTIVE',
+    verified_at: new Date(now - 2 * DAY).toISOString()
   }
 ];
 
@@ -182,24 +212,26 @@ export const SEED_FEEDBACK = [
 ];
 
 export async function ensureSeedData() {
-  // En producción (con Supabase configurado): nunca inyectar datos demo y limpiar
-  // cualquier registro de ejemplo que haya quedado cacheado de pruebas previas.
+  // Las repetidoras VHF de referencia se conservan siempre como base offline
+  const repCount = await db.count(STORES.RADIO_REPEATERS);
+  if (repCount === 0) {
+    await db.putMany(STORES.RADIO_REPEATERS, SEED_REPEATERS);
+  }
+
+  // En producción (con Supabase configurado): no cargar reportes ni feedback demo,
+  // y limpiar los de prueba que hayan quedado cacheados previamente.
   if (isSupabaseConfigured()) {
-    const purged = await db.getMeta('demo_purged_v1');
+    const purged = await db.getMeta('demo_purged_v2');
     if (!purged) {
-      for (const r of SEED_REPEATERS) await db.delete(STORES.RADIO_REPEATERS, r.id);
       for (const t of SEED_TRAIL_REPORTS) await db.delete(STORES.TRAIL_REPORTS, t.id);
       for (const f of SEED_FEEDBACK) await db.delete(STORES.COMMUNITY_FEEDBACK, f.id);
-      await db.setMeta('demo_purged_v1', true);
+      await db.setMeta('demo_purged_v2', true);
     }
     return;
   }
 
   const seeded = await db.getMeta('seeded_v1');
   if (seeded) return;
-
-  const repCount = await db.count(STORES.RADIO_REPEATERS);
-  if (repCount === 0) await db.putMany(STORES.RADIO_REPEATERS, SEED_REPEATERS);
 
   const trailCount = await db.count(STORES.TRAIL_REPORTS);
   if (trailCount === 0) await db.putMany(STORES.TRAIL_REPORTS, SEED_TRAIL_REPORTS);
