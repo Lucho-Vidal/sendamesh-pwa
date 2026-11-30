@@ -18,19 +18,39 @@ const PACING_MS = 60;
 export const TILE_PROVIDERS = {
   opentopomap: {
     id: 'opentopomap',
-    name: 'OpenTopoMap (Curvas de nivel)',
+    name: '⛰️ OpenTopoMap (Curvas de nivel)',
     urlTemplate: 'https://a.tile.opentopomap.org/{z}/{x}/{y}.png',
-    maxZoom: 16,
+    maxNativeZoom: 16,
+    maxZoom: 19,
     attribution: '© OpenStreetMap, SRTM | © OpenTopoMap (CC-BY-SA)'
+  },
+  esri_imagery: {
+    id: 'esri_imagery',
+    name: '🛰️ Satelital HD (Esri / Maxar)',
+    urlTemplate: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    maxNativeZoom: 18,
+    maxZoom: 19,
+    attribution: '© Esri, Maxar, Earthstar Geographics'
+  },
+  esri_topo: {
+    id: 'esri_topo',
+    name: '🏔️ Topográfico HD (Esri)',
+    urlTemplate: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+    maxNativeZoom: 18,
+    maxZoom: 19,
+    attribution: '© Esri, HERE, Garmin, OpenStreetMap'
   },
   osm: {
     id: 'osm',
-    name: 'OpenStreetMap Estándar',
+    name: '🗺️ OpenStreetMap Estándar',
     urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-    maxZoom: 18,
+    maxNativeZoom: 18,
+    maxZoom: 19,
     attribution: '© OpenStreetMap contributors (ODbL)'
   }
 };
+
+export const WAYMARKED_HIKING_URL = 'https://tile.waymarkedtrails.org/hiking/{z}/{x}/{y}.png';
 
 export const OFFLINE_TILE_DATA_URL =
   'data:image/svg+xml;charset=UTF-8,' +
@@ -137,6 +157,56 @@ export async function saveTileBlob(url, blob) {
     size: blob.size || 0,
     created_at: Date.now()
   });
+}
+
+/**
+ * Calcula las coordenadas del tile padre y el cuadrante exacto (0..256 px) para recortar y escalar
+ * cuando el usuario hace zoom más allá del nivel descargado offline.
+ */
+export function computeParentTileCrop(z, x, y, parentZ) {
+  const dz = z - parentZ;
+  if (dz <= 0) {
+    return { parentZ: z, parentX: x, parentY: y, sx: 0, sy: 0, sw: 256, sh: 256 };
+  }
+  const scale = 2 ** dz;
+  const parentX = Math.floor(x / scale);
+  const parentY = Math.floor(y / scale);
+  const subX = x - parentX * scale;
+  const subY = y - parentY * scale;
+  const sw = 256 / scale;
+  const sh = 256 / scale;
+  return {
+    parentZ,
+    parentX,
+    parentY,
+    sx: subX * sw,
+    sy: subY * sh,
+    sw,
+    sh
+  };
+}
+
+/**
+ * Busca el tile exacto (z, x, y) en IndexedDB; si no está, sube hasta 6 niveles padre
+ * para poder escalarlo en canvas sin perder nunca el mapa offline al hacer zoom.
+ */
+export async function findBestCachedTile(providerId, z, x, y) {
+  const exactUrl = buildTileUrl(providerId, { z, x, y });
+  const exactBlob = await getTileBlob(exactUrl);
+  if (exactBlob) {
+    return { blob: exactBlob, isParent: false, crop: null };
+  }
+
+  const minParentZ = Math.max(6, z - 6);
+  for (let pz = z - 1; pz >= minParentZ; pz--) {
+    const crop = computeParentTileCrop(z, x, y, pz);
+    const parentUrl = buildTileUrl(providerId, { z: crop.parentZ, x: crop.parentX, y: crop.parentY });
+    const parentBlob = await getTileBlob(parentUrl);
+    if (parentBlob) {
+      return { blob: parentBlob, isParent: true, crop };
+    }
+  }
+  return null;
 }
 
 /**
@@ -290,7 +360,11 @@ export async function downloadZone({
   onProgress,
   signal
 }) {
-  const tiles = getTilesInBounds(bounds, minZoom, maxZoom);
+  const overviewMin = Math.min(8, minZoom);
+  const overviewMax = Math.min(10, minZoom - 1);
+  const overviewTiles = overviewMax >= overviewMin ? getTilesInBounds(bounds, overviewMin, overviewMax) : [];
+  const mainTiles = getTilesInBounds(bounds, minZoom, maxZoom);
+  const tiles = [...overviewTiles, ...mainTiles];
   return downloadTileList({ tiles, name, bounds, minZoom, maxZoom, providerId, onProgress, signal });
 }
 

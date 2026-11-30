@@ -15,13 +15,14 @@ import { bleMesh, parseMeshPacket } from '../services/ble-mesh.js';
 import { compass, computeTrackNavigation } from '../services/trail-navigator.js';
 import {
   TILE_PROVIDERS,
+  WAYMARKED_HIKING_URL,
   MAX_TILES_PER_BATCH,
   OFFLINE_TILE_DATA_URL,
   boundsFromCenterRadiusKm,
   getTilesInBounds,
   getTilesAlongTrack,
   estimateDownloadSizeKB,
-  getTileBlob,
+  findBestCachedTile,
   saveTileBlob,
   downloadZone,
   downloadTrackCorridor,
@@ -46,7 +47,8 @@ import {
 const ZOOM_PRESETS = {
   regional: { label: 'Regional (z10–13)', min: 10, max: 13 },
   travesia: { label: 'Travesía (z11–14)', min: 11, max: 14 },
-  cumbre: { label: 'Detalle cumbre (z12–15)', min: 12, max: 15 }
+  cumbre: { label: 'Detalle cumbre (z12–15)', min: 12, max: 15 },
+  ultra: { label: 'Ultra HD (z12–16)', min: 12, max: 16 }
 };
 
 const QUICK_DESTINATIONS = [
@@ -70,15 +72,17 @@ let mapInstance = null;
 let currentProviderId = 'opentopomap';
 let currentZoomPreset = 'travesia';
 let currentRadiusKm = 10;
-let layerVisibility = { trails: true, radio: true, gpx: true };
+let showDownloadBox = false;
+let layerVisibility = { trails: true, radio: true, gpx: true, waymarked: false };
 let activeAbortController = null;
 let lastViewCenter = null;
-let lastViewZoom = 12;
+let lastViewZoom = null;
 let pendingMapFocus = null;
 let escHandler = null;
 let activeNavTrackId = null;
 let compassListener = null;
 let lastOffTrailVibe = 0;
+let autoLocateAttempted = false;
 
 function waypointSymbolToEmoji(sym = '', name = '') {
   const s = `${sym} ${name}`.toLowerCase();
@@ -116,9 +120,38 @@ function makeDivIcon(emoji, extraClass = '') {
   });
 }
 
+function renderCroppedBlobToDataUrl(blob, crop) {
+  return new Promise((resolve, reject) => {
+    const objUrl = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = 256;
+        canvas.height = 256;
+        const ctx = canvas.getContext('2d');
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, 256, 256);
+        URL.revokeObjectURL(objUrl);
+        resolve(canvas.toDataURL('image/png'));
+      } catch (e) {
+        URL.revokeObjectURL(objUrl);
+        reject(e);
+      }
+    };
+    img.onerror = (e) => {
+      URL.revokeObjectURL(objUrl);
+      reject(e);
+    };
+    img.src = objUrl;
+  });
+}
+
 /**
- * Capa Leaflet personalizada que lee primero de IndexedDB (funciona incluso sin Cache Storage / HTTP local)
- * y guarda automáticamente cada tile descargado online.
+ * Capa Leaflet personalizada conectada a IndexedDB con overzoom hasta z19:
+ * - Si el tile exacto existe en IndexedDB -> lo muestra al instante.
+ * - Si está offline (o supera maxNativeZoom) -> busca el tile padre más cercano en IndexedDB
+ *   y recorta/escala el cuadrante exacto en canvas, evitando perder el mapa al hacer zoom.
  */
 function createOfflineTileLayer(provider) {
   const OfflineLayer = window.L.TileLayer.extend({
@@ -128,10 +161,32 @@ function createOfflineTileLayer(provider) {
       img.setAttribute('role', 'presentation');
       const url = this.getTileUrl(coords);
 
-      getTileBlob(url)
-        .then((blob) => {
-          if (blob) {
-            const objUrl = URL.createObjectURL(blob);
+      const showFallbackOrParent = async () => {
+        const found = await findBestCachedTile(provider.id, coords.z, coords.x, coords.y);
+        if (found?.blob) {
+          if (found.isParent && found.crop) {
+            const dataUrl = await renderCroppedBlobToDataUrl(found.blob, found.crop);
+            img.onload = () => done(null, img);
+            img.src = dataUrl;
+          } else {
+            const objUrl = URL.createObjectURL(found.blob);
+            img.onload = () => {
+              URL.revokeObjectURL(objUrl);
+              done(null, img);
+            };
+            img.src = objUrl;
+          }
+          return;
+        }
+        img.onload = () => done(null, img);
+        img.src = OFFLINE_TILE_DATA_URL;
+      };
+
+      findBestCachedTile(provider.id, coords.z, coords.x, coords.y)
+        .then((cached) => {
+          // 1. Tile exacto ya guardado en IndexedDB
+          if (cached && !cached.isParent) {
+            const objUrl = URL.createObjectURL(cached.blob);
             img.onload = () => {
               URL.revokeObjectURL(objUrl);
               done(null, img);
@@ -145,12 +200,16 @@ function createOfflineTileLayer(provider) {
             return;
           }
 
-          if (!navigator.onLine) {
-            img.onload = () => done(null, img);
-            img.src = OFFLINE_TILE_DATA_URL;
+          // 2. Si estamos offline o el zoom excede el nativo del proveedor -> usar tile padre escalado
+          if (!navigator.onLine || coords.z > (provider.maxNativeZoom || 16)) {
+            showFallbackOrParent().catch(() => {
+              img.onload = () => done(null, img);
+              img.src = OFFLINE_TILE_DATA_URL;
+            });
             return;
           }
 
+          // 3. Online: descargar tile nativo y cachearlo en IndexedDB; si falla, usar padre
           fetch(url, { mode: 'cors' })
             .then((res) => (res.ok ? res.blob() : Promise.reject(new Error('HTTP'))))
             .then((netBlob) => {
@@ -162,10 +221,12 @@ function createOfflineTileLayer(provider) {
               };
               img.src = objUrl;
             })
-            .catch(() => {
-              img.onload = () => done(null, img);
-              img.src = OFFLINE_TILE_DATA_URL;
-            });
+            .catch(() =>
+              showFallbackOrParent().catch(() => {
+                img.onload = () => done(null, img);
+                img.src = OFFLINE_TILE_DATA_URL;
+              })
+            );
         })
         .catch(() => {
           img.onload = () => done(null, img);
@@ -177,7 +238,8 @@ function createOfflineTileLayer(provider) {
   });
 
   return new OfflineLayer(provider.urlTemplate, {
-    maxZoom: provider.maxZoom,
+    maxZoom: 19,
+    maxNativeZoom: provider.maxNativeZoom || 16,
     attribution: provider.attribution,
     crossOrigin: true
   });
@@ -273,6 +335,9 @@ export async function renderOfflineMap(container, { notify }) {
         <button class="chip ${layerVisibility.gpx ? 'active' : ''}" data-layer="gpx">
           🧵 Tracks GPX (${tracks.length})
         </button>
+        <button class="chip ${layerVisibility.waymarked ? 'active' : ''}" data-layer="waymarked" title="Superponer senderos oficiales de trekking (Waymarked Trails)">
+          🧭 Red Senderos
+        </button>
         <span class="chip" style="cursor:default">
           💾 Guardados: <strong class="mono">${cacheStats.tileCount}</strong> tiles (${cacheStats.estimatedMB} MB)
         </span>
@@ -291,7 +356,7 @@ export async function renderOfflineMap(container, { notify }) {
         <div id="sendamesh-leaflet-map" class="leaflet-canvas" aria-label="Mapa topográfico interactivo"></div>
         <div class="map-statusbar mono small">
           <span id="map-cursor-info">Tocá cualquier punto del mapa para medir distancia y rumbo desde tu GPS</span>
-          <span id="map-zoom-info">Zoom: ${lastViewZoom}</span>
+          <span id="map-zoom-info">Zoom: ${lastViewZoom ?? (gps.hasRealFix ? 13 : 5)}</span>
         </div>
       </div>
 
@@ -313,7 +378,7 @@ export async function renderOfflineMap(container, { notify }) {
             </div>
           </div>
           <p class="muted small">
-            El <strong>recuadro punteado naranja</strong> en el mapa indica el área exacta que se descargará alrededor del centro actual.
+            Elegí radio y nivel de zoom. Las zonas ya descargadas quedan delimitadas en <strong>verde</strong> sobre el mapa.
           </p>
 
           <div class="form-grid">
@@ -363,7 +428,9 @@ export async function renderOfflineMap(container, { notify }) {
 
           <div class="action-row">
             <button id="btn-download-zone" class="btn btn-primary">⬇️ Descargar esta zona</button>
-            <button id="btn-fit-download-box" class="btn btn-ghost btn-sm">Encuadrar área</button>
+            <button id="btn-fit-download-box" class="btn btn-ghost btn-sm">
+              ${showDownloadBox ? '✕ Ocultar recuadro' : '▢ Ver área de descarga'}
+            </button>
             <button id="btn-cancel-zone" class="btn btn-outline" hidden>Cancelar</button>
           </div>
 
@@ -465,20 +532,75 @@ export async function renderOfflineMap(container, { notify }) {
     return;
   }
 
-  // Inicializar Leaflet con rueda de mouse y botones cómodos en PC
+  // Inicializar Leaflet con zoom hasta 19 (overzoom) y vista inicial real
+  const defaultZoom = gps.hasRealFix ? 13 : 5;
   const startLat = focus ? focus.lat : lastViewCenter ? lastViewCenter.lat : gps.lat;
   const startLon = focus ? focus.lon : lastViewCenter ? lastViewCenter.lng : gps.lon;
-  const startZoom = focus?.zoom || lastViewZoom;
+  const startZoom = focus?.zoom || lastViewZoom || defaultZoom;
 
   const map = window.L.map('sendamesh-leaflet-map', {
     zoomControl: true,
     scrollWheelZoom: true,
+    maxZoom: 19,
     preferCanvas: true
   }).setView([startLat, startLon], startZoom);
   mapInstance = map;
 
   let provider = TILE_PROVIDERS[currentProviderId] || TILE_PROVIDERS.opentopomap;
   let baseLayer = createOfflineTileLayer(provider).addTo(map);
+
+  // Capa opcional de senderos marcados (Waymarked Trails Hiking)
+  const waymarkedLayer = window.L.tileLayer(WAYMARKED_HIKING_URL, {
+    maxZoom: 19,
+    maxNativeZoom: 17,
+    opacity: 0.85,
+    attribution: '© Waymarked Trails'
+  });
+  if (layerVisibility.waymarked) waymarkedLayer.addTo(map);
+
+  // Capa siempre visible delimitando en VERDE las zonas ya descargadas offline
+  const savedZonesLayer = window.L.layerGroup().addTo(map);
+  zones.forEach((z) => {
+    if (!z.bounds) return;
+    const zBounds = [
+      [z.bounds.south, z.bounds.west],
+      [z.bounds.north, z.bounds.east]
+    ];
+    window.L.rectangle(zBounds, {
+      color: '#1F5E48',
+      weight: 2,
+      fillColor: '#1F5E48',
+      fillOpacity: 0.08
+    })
+      .on('click', () => map.fitBounds(zBounds, { padding: [16, 16] }))
+      .addTo(savedZonesLayer);
+
+    const centerLat = (z.bounds.north + z.bounds.south) / 2;
+    const centerLon = (z.bounds.east + z.bounds.west) / 2;
+    window.L.marker([centerLat, centerLon], {
+      icon: window.L.divIcon({
+        className: 'saved-zone-badge',
+        html: `💾 ${escapeHtml(z.name.slice(0, 22))}`,
+        iconSize: null
+      })
+    })
+      .on('click', () => map.fitBounds(zBounds, { padding: [16, 16] }))
+      .addTo(savedZonesLayer);
+  });
+
+  // Auto-ubicar una vez al abrir si aún no hay fix real y el usuario está en GPS Eco
+  if (!gps.hasRealFix && !autoLocateAttempted && !focus) {
+    autoLocateAttempted = true;
+    gpsManager
+      .getCurrentPosition()
+      .then((realPos) => {
+        if (realPos?.hasRealFix && mapInstance) {
+          mapInstance.setView([realPos.lat, realPos.lon], 13);
+          gpsMarker.setLatLng([realPos.lat, realPos.lon]);
+        }
+      })
+      .catch(() => {});
+  }
 
   // Capa GPS usuario
   const gpsLayer = window.L.layerGroup().addTo(map);
@@ -490,7 +612,9 @@ export async function renderOfflineMap(container, { notify }) {
       gps.elevation ? `<br/>Altura: ${gps.elevation} msnm` : ''
     }`
   );
-  gpsMarker.addTo(gpsLayer);
+  if (gps.hasRealFix) {
+    gpsMarker.addTo(gpsLayer);
+  }
 
   // Capa Senderos (trail_reports) con mapa de referencias para abrir popup desde Novedades
   const trailsLayer = window.L.layerGroup();
@@ -659,20 +783,25 @@ export async function renderOfflineMap(container, { notify }) {
     const mb = (kb / 1024).toFixed(1);
     const overLimit = tiles.length > MAX_TILES_PER_BATCH;
 
-    if (downloadRect) map.removeLayer(downloadRect);
-    downloadRect = window.L.rectangle(
-      [
-        [bounds.south, bounds.west],
-        [bounds.north, bounds.east]
-      ],
-      {
-        color: overLimit ? '#b82925' : '#D94E1F',
-        weight: 2,
-        dashArray: '6, 6',
-        fillOpacity: 0.06,
-        interactive: false
-      }
-    ).addTo(map);
+    if (downloadRect) {
+      map.removeLayer(downloadRect);
+      downloadRect = null;
+    }
+    if (showDownloadBox) {
+      downloadRect = window.L.rectangle(
+        [
+          [bounds.south, bounds.west],
+          [bounds.north, bounds.east]
+        ],
+        {
+          color: overLimit ? '#b82925' : '#D94E1F',
+          weight: 2,
+          dashArray: '6, 6',
+          fillOpacity: 0.06,
+          interactive: false
+        }
+      ).addTo(map);
+    }
 
     zoomInfo.textContent = `Zoom: ${map.getZoom()}`;
     estMbEl.textContent = `~${mb} MB`;
@@ -739,11 +868,20 @@ export async function renderOfflineMap(container, { notify }) {
       .openOn(map);
   });
 
-  // Botones Mi GPS
-  const centerOnGps = () => {
-    const cur = gpsManager.getStatus().position;
-    map.setView([cur.lat, cur.lon], Math.max(map.getZoom(), 13));
-    gpsMarker.setLatLng([cur.lat, cur.lon]).openPopup();
+  // Botones Mi GPS (pide ubicación real si aún no hay fix)
+  const centerOnGps = async () => {
+    try {
+      const cur = await gpsManager.getCurrentPosition({ forceRefresh: !gpsManager.getStatus().position.hasRealFix });
+      if (!cur.hasRealFix) {
+        notify('Activá el permiso de ubicación o elegí Reloj BLE / Manual desde el botón superior.', 'warning');
+        return;
+      }
+      if (!map.hasLayer(gpsMarker)) gpsMarker.addTo(gpsLayer);
+      map.setView([cur.lat, cur.lon], Math.max(map.getZoom(), 14));
+      gpsMarker.setLatLng([cur.lat, cur.lon]).openPopup();
+    } catch (err) {
+      notify(err.message, 'error');
+    }
   };
   container.querySelector('#btn-map-center-gps')?.addEventListener('click', centerOnGps);
   container.querySelector('#btn-fs-gps')?.addEventListener('click', centerOnGps);
@@ -765,6 +903,7 @@ export async function renderOfflineMap(container, { notify }) {
     provider = TILE_PROVIDERS[currentProviderId];
     map.removeLayer(baseLayer);
     baseLayer = createOfflineTileLayer(provider).addTo(map);
+    baseLayer.bringToBack();
     notify(`Capa cambiada a ${provider.name}`, 'info');
   });
 
@@ -778,8 +917,14 @@ export async function renderOfflineMap(container, { notify }) {
     updateEstimate();
   });
 
-  container.querySelector('#btn-fit-download-box')?.addEventListener('click', () => {
-    if (downloadRect) map.fitBounds(downloadRect.getBounds(), { padding: [20, 20] });
+  const btnToggleBox = container.querySelector('#btn-fit-download-box');
+  btnToggleBox?.addEventListener('click', () => {
+    showDownloadBox = !showDownloadBox;
+    btnToggleBox.textContent = showDownloadBox ? '✕ Ocultar recuadro' : '▢ Ver área de descarga';
+    updateEstimate();
+    if (showDownloadBox && downloadRect) {
+      map.fitBounds(downloadRect.getBounds(), { padding: [20, 20] });
+    }
   });
 
   container.querySelectorAll('[data-layer]').forEach((btn) => {
@@ -787,7 +932,14 @@ export async function renderOfflineMap(container, { notify }) {
       const key = btn.dataset.layer;
       layerVisibility[key] = !layerVisibility[key];
       btn.classList.toggle('active', layerVisibility[key]);
-      const targetLayer = key === 'trails' ? trailsLayer : key === 'radio' ? radioLayer : gpxLayer;
+      const targetLayer =
+        key === 'trails'
+          ? trailsLayer
+          : key === 'radio'
+          ? radioLayer
+          : key === 'waymarked'
+          ? waymarkedLayer
+          : gpxLayer;
       if (layerVisibility[key]) targetLayer.addTo(map);
       else map.removeLayer(targetLayer);
     });

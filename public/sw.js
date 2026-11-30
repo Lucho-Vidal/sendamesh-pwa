@@ -1,5 +1,5 @@
 /* SendaMesh Service Worker — Offline-First App Shell + Network-First JS/CSS (sin Ctrl+F5) */
-const APP_VERSION = 'sendamesh-v1.4.4';
+const APP_VERSION = 'sendamesh-v1.5.0';
 const CACHE_NAME = `app-shell-${APP_VERSION}`;
 const TILE_CACHE_NAME = 'sendamesh-map-tiles-v1';
 
@@ -11,7 +11,9 @@ const TILE_HOSTS = [
   'tile.openstreetmap.org',
   'a.tile.openstreetmap.org',
   'b.tile.openstreetmap.org',
-  'c.tile.openstreetmap.org'
+  'c.tile.openstreetmap.org',
+  'server.arcgisonline.com',
+  'tile.waymarkedtrails.org'
 ];
 
 const APP_SHELL_ASSETS = [

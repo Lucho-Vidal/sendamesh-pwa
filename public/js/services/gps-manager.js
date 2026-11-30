@@ -14,18 +14,19 @@ const BLE_LN_SERVICE = 0x1819; // Bluetooth SIG Location and Navigation Service
 const BLE_LN_CHAR = 0x2a67;    // Location and Speed Characteristic
 
 const DEFAULT_POSITION = {
-  lat: -49.3314,
-  lon: -72.8863,
-  elevation: 410,
+  lat: -38.4161,
+  lon: -66.6167,
+  elevation: null,
   accuracy: null,
-  source: 'manual',
-  label: 'El Chaltén (Referencia)',
-  timestamp: Date.now()
+  source: 'default',
+  label: 'Sin ubicación aún',
+  hasRealFix: false,
+  timestamp: 0
 };
 
 class GPSManager {
   constructor() {
-    this.mode = 'watch_ble'; // Por defecto prioriza ahorro de batería
+    this.mode = 'phone_eco'; // Arranca en GPS Eco para ubicar al usuario sin drenar batería
     this.position = { ...DEFAULT_POSITION };
     this.bleDevice = null;
     this.bleCharacteristic = null;
@@ -40,8 +41,12 @@ class GPSManager {
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed.mode) this.mode = parsed.mode;
-        if (parsed.position && typeof parsed.position.lat === 'number') {
-          this.position = parsed.position;
+        if (
+          parsed.position &&
+          typeof parsed.position.lat === 'number' &&
+          parsed.position.label !== 'El Chaltén (Referencia)'
+        ) {
+          this.position = { hasRealFix: true, ...parsed.position };
         }
       }
     } catch {
@@ -101,6 +106,7 @@ class GPSManager {
       accuracy: null,
       source: 'manual',
       label,
+      hasRealFix: true,
       timestamp: Date.now()
     };
     this._emitUpdate();
@@ -118,6 +124,7 @@ class GPSManager {
       accuracy: 5,
       source: 'watch_ble',
       label: `${nodeName} (BLE)`,
+      hasRealFix: true,
       timestamp: Date.now()
     };
     this._emitUpdate();
@@ -160,6 +167,7 @@ class GPSManager {
           accuracy: 5,
           source: 'watch_ble',
           label: `${device.name || 'Reloj GPS'} (BLE)`,
+          hasRealFix: true,
           timestamp: Date.now()
         };
         this._emitUpdate();
@@ -214,7 +222,6 @@ class GPSManager {
     }
 
     if (hasElevation && offset + 3 <= dataView.byteLength) {
-      // Signed 24-bit integer en unidades de 0.01 metros
       let rawElev =
         dataView.getUint8(offset) |
         (dataView.getUint8(offset + 1) << 8) |
@@ -230,7 +237,6 @@ class GPSManager {
    * Obtiene la posición actual respetando la fuente seleccionada para cuidar la batería.
    */
   async getCurrentPosition({ forceRefresh = false } = {}) {
-    // Si usa Reloj BLE o Manual, devolvemos la última lectura sin encender el GNSS del celular
     if (this.mode === 'watch_ble' || this.mode === 'manual') {
       return { ...this.position };
     }
@@ -252,6 +258,7 @@ class GPSManager {
             accuracy: Math.round(pos.coords.accuracy),
             source: this.mode,
             label: highAccuracy ? 'GPS Celular (Alta)' : 'GPS Celular (Eco)',
+            hasRealFix: true,
             timestamp: Date.now()
           };
           this._emitUpdate();

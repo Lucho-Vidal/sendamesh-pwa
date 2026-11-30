@@ -256,3 +256,21 @@ test('offline-tiles.js: límite 4000 tiles y corredor a lo largo del track usa m
   const corridorTiles = getTilesAlongTrack(pts, 1.5, 11, 14);
   assert.ok(corridorTiles.length > 5 && corridorTiles.length < 300, `Corredor inesperado: ${corridorTiles.length}`);
 });
+
+import { computeParentTileCrop, TILE_PROVIDERS } from '../public/js/services/offline-tiles.js';
+
+test('offline-tiles.js: proveedores Esri HD (z18) y cálculo de recorte de tile padre para overzoom z19', () => {
+  assert.equal(TILE_PROVIDERS.esri_imagery.maxNativeZoom, 18);
+  assert.equal(TILE_PROVIDERS.esri_topo.maxNativeZoom, 18);
+  assert.equal(TILE_PROVIDERS.opentopomap.maxZoom, 19);
+
+  // Tile (z16, x=101, y=203) escalado desde padre z14 (dz=2 => scale=4, cuadrante 64x64)
+  const crop = computeParentTileCrop(16, 101, 203, 14);
+  assert.equal(crop.parentZ, 14);
+  assert.equal(crop.parentX, 25);
+  assert.equal(crop.parentY, 50);
+  assert.equal(crop.sw, 64);
+  assert.equal(crop.sh, 64);
+  assert.equal(crop.sx, 64); // 101 - 25*4 = 1 => 1 * 64
+  assert.equal(crop.sy, 192); // 203 - 50*4 = 3 => 3 * 64
+});
