@@ -173,9 +173,14 @@ body {
   background: var(--surface);
   border-top: 1px solid var(--border);
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(7, minmax(54px, 1fr));
+  overflow-x: auto;
+  scrollbar-width: none;
   z-index: 35;
   padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.app-nav::-webkit-scrollbar {
+  display: none;
 }
 
 .nav-item {

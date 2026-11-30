@@ -144,6 +144,27 @@ class SupabaseClient {
     return data;
   }
 
+  async signInDemoLocal(email, callsign = '') {
+    const cleanEmail = String(email || '').trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      throw new Error('Ingresá un email válido para iniciar sesión.');
+    }
+    const demoSession = {
+      access_token: 'local-demo-token',
+      demo: true,
+      user: {
+        id: '00000000-0000-4000-8000-000000000001',
+        email: cleanEmail,
+        user_metadata: {
+          full_name: cleanEmail.split('@')[0],
+          callsign: callsign || cleanEmail.split('@')[0].toUpperCase().slice(0, 12)
+        }
+      }
+    };
+    this._saveSession(demoSession);
+    return demoSession;
+  }
+
   async signOut() {
     if (this.isConfigured() && this.getAccessToken()) {
       try {

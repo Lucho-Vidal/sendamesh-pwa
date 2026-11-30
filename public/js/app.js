@@ -8,6 +8,7 @@ import { syncEngine } from './db/sync-engine.js';
 import { supabase } from './services/supabase-client.js';
 import { gpsManager } from './services/gps-manager.js';
 import { formatCoords } from './utils/geo.js';
+import { renderHome } from './modules/home.js';
 import { renderTrailReports } from './modules/trail-reports.js';
 import { renderOfflineMap } from './modules/offline-map.js';
 import { renderRadioDirectory } from './modules/radio-directory.js';
@@ -16,6 +17,7 @@ import { renderLogistics } from './modules/logistics.js';
 import { renderCommunity } from './modules/community.js';
 
 const ROUTES = {
+  home: renderHome,
   trails: renderTrailReports,
   map: renderOfflineMap,
   radio: renderRadioDirectory,
@@ -24,7 +26,9 @@ const ROUTES = {
   community: renderCommunity
 };
 
-let currentRoute = 'trails';
+const PUBLIC_ROUTES = new Set(['home']);
+
+let currentRoute = 'home';
 let deferredInstallPrompt = null;
 let waitingSW = null;
 
@@ -53,9 +57,32 @@ function closeModal() {
   backdrop.hidden = true;
 }
 
-// --- Router ---
+// --- Router con protección de rutas ---
 async function navigate(route) {
-  currentRoute = ROUTES[route] ? route : 'trails';
+  const requested = ROUTES[route] ? route : 'home';
+  const isLoggedIn = Boolean(supabase.getUser());
+
+  if (!PUBLIC_ROUTES.has(requested) && !isLoggedIn) {
+    currentRoute = 'home';
+    if (window.location.hash !== '#home') {
+      window.history.replaceState(null, '', '#home');
+    }
+    document.querySelectorAll('.nav-item').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.route === 'home');
+    });
+    const view = document.getElementById('app-view');
+    await ROUTES.home(view, {
+      notify,
+      openAuth: (target) => openAuthModal(target),
+      triggerInstall: () => document.getElementById('btn-install-pwa')?.click(),
+      navigateTo: (r) => navigate(r)
+    });
+    notify('Iniciá sesión para acceder a las herramientas de SendaMesh', 'info');
+    openAuthModal(requested);
+    return;
+  }
+
+  currentRoute = requested;
   if (window.location.hash !== `#${currentRoute}`) {
     window.history.replaceState(null, '', `#${currentRoute}`);
   }
@@ -65,7 +92,12 @@ async function navigate(route) {
   });
 
   const view = document.getElementById('app-view');
-  await ROUTES[currentRoute](view, { notify });
+  await ROUTES[currentRoute](view, {
+    notify,
+    openAuth: (target) => openAuthModal(target),
+    triggerInstall: () => document.getElementById('btn-install-pwa')?.click(),
+    navigateTo: (r) => navigate(r)
+  });
 }
 
 // --- Service Worker + Auto-Update cuando hay internet ---
@@ -327,22 +359,22 @@ function openGPSModal() {
   );
 }
 
-// --- Modal de Cuenta Supabase / Modo Explorador Offline ---
-function openAuthModal() {
+// --- Modal de Cuenta Supabase / Acceso a SendaMesh ---
+function openAuthModal(redirectRoute = 'trails') {
   const user = supabase.getUser();
   const configured = supabase.isConfigured();
 
   openModal(
     `
     <div class="card-header">
-      <h2 class="card-title">👤 Cuenta y Sincronización Supabase</h2>
+      <h2 class="card-title">👤 Cuenta SendaMesh</h2>
       <button class="btn btn-xs btn-ghost" data-close-modal>✕</button>
     </div>
 
     ${
       !configured
         ? `<div class="hint-box">
-            <strong>Modo Explorador Offline activo:</strong> todavía no configuraste <code>SUPABASE_URL</code> y <code>SUPABASE_ANON_KEY</code> en <code>public/js/config.js</code>. Podés usar toda la app offline; cuando cargues tus credenciales, tus datos encolados se sincronizarán automáticamente.
+            <strong>Entorno local (sin Supabase aún):</strong> como <code>config.js</code> todavía tiene credenciales de ejemplo, podés ingresar con un <strong>email y apodo local</strong> para desbloquear y probar todas las herramientas. Al cargar tus credenciales reales de Supabase, funcionará el login en la nube.
           </div>`
         : ''
     }
@@ -363,24 +395,35 @@ function openAuthModal() {
         : `
       <form id="auth-login-form" class="form-card" style="display:flex;flex-direction:column;gap:10px">
         <label class="field">
-          <span>Email</span>
+          <span>Email *</span>
           <input type="email" name="email" required placeholder="montanista@ejemplo.com" />
         </label>
+        ${
+          configured
+            ? `
+          <label class="field">
+            <span>Contraseña (opcional si usás Magic Link)</span>
+            <input type="password" name="password" placeholder="••••••••" />
+          </label>
+        `
+            : ''
+        }
         <label class="field">
-          <span>Contraseña (opcional si usás Magic Link)</span>
-          <input type="password" name="password" placeholder="••••••••" />
-        </label>
-        <label class="field">
-          <span>Señal distintiva / Apodo (para registro nuevo)</span>
+          <span>Señal distintiva / Apodo (Callsign)</span>
           <input type="text" name="callsign" placeholder="Ej. LU4-Andes" />
         </label>
         <div class="action-row">
-          <button type="submit" name="action" value="login" class="btn btn-primary">Ingresar</button>
-          <button type="submit" name="action" value="signup" class="btn btn-outline">Crear cuenta</button>
-          <button type="submit" name="action" value="magic" class="btn btn-ghost">Enviar Magic Link</button>
+          ${
+            configured
+              ? `
+            <button type="submit" name="action" value="login" class="btn btn-primary">Ingresar</button>
+            <button type="submit" name="action" value="signup" class="btn btn-outline">Crear cuenta</button>
+            <button type="submit" name="action" value="magic" class="btn btn-ghost">Magic Link</button>
+          `
+              : `<button type="submit" name="action" value="demo" class="btn btn-primary btn-block">Ingresar en modo local</button>`
+          }
         </div>
       </form>
-      <p class="muted small">También podés seguir usando SendaMesh como <strong>Invitado Offline</strong> sin iniciar sesión.</p>
     `
     }
   `,
@@ -389,8 +432,9 @@ function openAuthModal() {
 
       dlg.querySelector('#btn-logout')?.addEventListener('click', async () => {
         await supabase.signOut();
-        notify('Sesión cerrada (modo offline local activo)', 'info');
+        notify('Sesión cerrada', 'info');
         closeModal();
+        navigate('home');
       });
 
       dlg.querySelector('#btn-force-sync')?.addEventListener('click', async () => {
@@ -410,7 +454,12 @@ function openAuthModal() {
         const callsign = String(fd.get('callsign') || '').trim();
 
         try {
-          if (action === 'magic') {
+          if (action === 'demo' || !configured) {
+            await supabase.signInDemoLocal(email, callsign);
+            notify('¡Bienvenido a SendaMesh!', 'success');
+            closeModal();
+            navigate(redirectRoute || 'trails');
+          } else if (action === 'magic') {
             await supabase.signInWithMagicLink(email);
             notify('¡Te enviamos un Magic Link a tu correo!', 'success');
             closeModal();
@@ -418,11 +467,13 @@ function openAuthModal() {
             await supabase.signUp(email, password, { callsign });
             notify('Cuenta creada. Revisá tu email si requiere confirmación.', 'success');
             closeModal();
+            if (supabase.getUser()) navigate(redirectRoute || 'trails');
           } else {
             await supabase.signInWithPassword(email, password);
             notify('¡Bienvenido a SendaMesh!', 'success');
             syncEngine.syncAll({ force: true });
             closeModal();
+            navigate(redirectRoute || 'trails');
           }
         } catch (err) {
           notify(err.message, 'error');
@@ -448,9 +499,14 @@ function updateGPSBadge() {
 
 function updateAuthBadge() {
   const el = document.getElementById('auth-label');
-  if (!el) return;
   const user = supabase.getUser();
-  el.textContent = user ? user.user_metadata?.callsign || user.email.split('@')[0] : 'Invitado';
+  if (el) {
+    el.textContent = user ? user.user_metadata?.callsign || user.email.split('@')[0] : 'Ingresar';
+  }
+  // Bloquear/desbloquear visualmente las pestañas protegidas
+  document.querySelectorAll('.nav-item[data-protected="true"]').forEach((btn) => {
+    btn.classList.toggle('nav-locked', !user);
+  });
 }
 
 function updateSyncBadge(detail) {
@@ -503,7 +559,7 @@ async function boot() {
 
   // Botones header
   document.getElementById('btn-gps-source')?.addEventListener('click', openGPSModal);
-  document.getElementById('btn-auth-modal')?.addEventListener('click', openAuthModal);
+  document.getElementById('btn-auth-modal')?.addEventListener('click', () => openAuthModal(currentRoute === 'home' ? 'trails' : currentRoute));
   document.getElementById('btn-sync-status')?.addEventListener('click', async () => {
     if (!navigator.onLine) {
       notify('Sin conexión a internet. Tus cambios siguen seguros en IndexedDB.', 'warning');
@@ -549,7 +605,9 @@ async function boot() {
   updateGPSBadge();
   updateAuthBadge();
 
-  const initialRoute = window.location.hash.replace('#', '') || 'trails';
+  const isLoggedIn = Boolean(supabase.getUser());
+  const hashRoute = window.location.hash.replace('#', '');
+  const initialRoute = isLoggedIn ? (ROUTES[hashRoute] ? hashRoute : 'trails') : 'home';
   await navigate(initialRoute);
 }
 

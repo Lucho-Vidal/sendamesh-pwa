@@ -1171,3 +1171,72 @@
   border: 1px solid var(--border);
   display: block;
 }
+
+/* --- Vista Pública Home y Pestañas Protegidas --- */
+.home-hero {
+  background: linear-gradient(155deg, var(--surface) 0%, var(--surface-alt) 100%);
+  border: 1px solid var(--border-strong);
+  padding: clamp(22px, 4vw, 36px);
+  gap: 14px;
+}
+
+.home-hero-badge {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--primary);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.home-title {
+  margin: 0;
+  font-size: clamp(1.6rem, 3.6vw, 2.35rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+  max-width: 24ch;
+}
+
+.home-lead {
+  margin: 0;
+  font-size: 1rem;
+  color: var(--text-muted);
+  max-width: 68ch;
+  line-height: 1.6;
+}
+
+.home-cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.home-feature-card {
+  gap: 8px;
+}
+
+.home-feat-icon {
+  font-size: 1.55rem;
+  line-height: 1;
+}
+
+.home-bottom-cta {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  background: var(--primary-soft);
+  border-color: var(--primary);
+}
+
+.nav-item.nav-locked {
+  opacity: 0.58;
+}
+
+.nav-item.nav-locked::after {
+  content: '🔒';
+  font-size: 0.65rem;
+  margin-left: 2px;
+}

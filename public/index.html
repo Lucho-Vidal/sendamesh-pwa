@@ -36,7 +36,7 @@
     </div>
 
     <header class="app-header">
-      <a href="#trails" class="brand" aria-label="SendaMesh Inicio">
+      <a href="#home" class="brand" aria-label="SendaMesh Inicio">
         <img src="/favicon.svg" alt="Logo SendaMesh" />
         <span>SendaMesh</span>
       </a>
@@ -59,35 +59,39 @@
           🌙
         </button>
 
-        <button id="btn-auth-modal" class="icon-btn" title="Cuenta Supabase / Perfil">
-          👤 <span id="auth-label">Invitado</span>
+        <button id="btn-auth-modal" class="icon-btn" title="Cuenta Supabase / Iniciar sesión">
+          👤 <span id="auth-label">Ingresar</span>
         </button>
       </div>
     </header>
 
     <div class="app-shell">
       <nav class="app-nav" aria-label="Navegación principal">
-        <button class="nav-item active" data-route="trails">
+        <button class="nav-item active" data-route="home">
+          <span class="nav-icon">🏠</span>
+          <span>Inicio</span>
+        </button>
+        <button class="nav-item" data-route="trails" data-protected="true">
           <span class="nav-icon">🥾</span>
           <span>Senderos</span>
         </button>
-        <button class="nav-item" data-route="map">
+        <button class="nav-item" data-route="map" data-protected="true">
           <span class="nav-icon">🗺️</span>
           <span>Mapa</span>
         </button>
-        <button class="nav-item" data-route="radio">
+        <button class="nav-item" data-route="radio" data-protected="true">
           <span class="nav-icon">📡</span>
           <span>Radio</span>
         </button>
-        <button class="nav-item" data-route="dispatch">
+        <button class="nav-item" data-route="dispatch" data-protected="true">
           <span class="nav-icon">🆘</span>
           <span>Plan / QR</span>
         </button>
-        <button class="nav-item" data-route="logistics">
+        <button class="nav-item" data-route="logistics" data-protected="true">
           <span class="nav-icon">🎒</span>
           <span>Logística</span>
         </button>
-        <button class="nav-item" data-route="community">
+        <button class="nav-item" data-route="community" data-protected="true">
           <span class="nav-icon">🧉</span>
           <span>Comunidad</span>
         </button>

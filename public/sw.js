@@ -1,5 +1,5 @@
 /* SendaMesh Service Worker — Offline-First App Shell + Network-First JS/CSS (sin Ctrl+F5) */
-const APP_VERSION = 'sendamesh-v1.3.1';
+const APP_VERSION = 'sendamesh-v1.4.0';
 const CACHE_NAME = `app-shell-${APP_VERSION}`;
 const TILE_CACHE_NAME = 'sendamesh-map-tiles-v1';
 
@@ -38,6 +38,7 @@ const APP_SHELL_ASSETS = [
   '/js/utils/geo.js',
   '/js/utils/qr-generator.js',
   '/js/utils/gpx-parser.js',
+  '/js/modules/home.js',
   '/js/modules/trail-reports.js',
   '/js/modules/radio-directory.js',
   '/js/modules/dispatch.js',
