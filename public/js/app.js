@@ -393,6 +393,17 @@ function openAuthModal(redirectRoute = 'trails') {
       </div>
     `
         : `
+      ${
+        configured
+          ? `
+        <button type="button" id="btn-google-login" class="btn btn-outline btn-block" style="gap:8px">
+          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.8z"/><path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-3l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.2 0-5.9-2.1-6.9-5H1.1v3.1C3.1 21.3 7.2 24 12 24z"/><path fill="#FBBC05" d="M5.1 14.2c-.2-.7-.4-1.4-.4-2.2s.1-1.5.4-2.2V6.7H1.1C.4 8.3 0 10.1 0 12s.4 3.7 1.1 5.3l4-3.1z"/><path fill="#EA4335" d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4C18 1.2 15.2 0 12 0 7.2 0 3.1 2.7 1.1 6.7l4 3.1c1-2.9 3.7-5 6.9-5z"/></svg>
+          Continuar con Google
+        </button>
+        <div class="muted small" style="text-align:center">— o ingresá con email —</div>
+      `
+          : ''
+      }
       <form id="auth-login-form" class="form-card" style="display:flex;flex-direction:column;gap:10px">
         <label class="field">
           <span>Email *</span>
@@ -429,6 +440,14 @@ function openAuthModal(redirectRoute = 'trails') {
   `,
     (dlg) => {
       dlg.querySelectorAll('[data-close-modal]').forEach((b) => b.addEventListener('click', closeModal));
+
+      dlg.querySelector('#btn-google-login')?.addEventListener('click', () => {
+        try {
+          supabase.signInWithGoogle();
+        } catch (err) {
+          notify(err.message, 'error');
+        }
+      });
 
       dlg.querySelector('#btn-logout')?.addEventListener('click', async () => {
         await supabase.signOut();
@@ -548,9 +567,13 @@ function setupTheme() {
 async function boot() {
   setupTheme();
   setupPWAInstaller();
+  const oauthLoggedIn = await supabase.handleOAuthCallback();
   await ensureSeedData();
   await syncEngine.init();
   registerServiceWorker();
+  if (oauthLoggedIn) {
+    notify('¡Sesión iniciada con Google!', 'success');
+  }
 
   // Navegación
   document.querySelectorAll('.nav-item').forEach((btn) => {

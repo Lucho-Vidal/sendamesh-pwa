@@ -165,6 +165,49 @@ class SupabaseClient {
     return demoSession;
   }
 
+  signInWithGoogle() {
+    if (!this.isConfigured()) {
+      throw new Error('Configurá SUPABASE_URL y SUPABASE_ANON_KEY en public/js/config.js para usar Google.');
+    }
+    const redirectTo = encodeURIComponent(window.location.origin);
+    window.location.href = `${APP_CONFIG.SUPABASE_URL}/auth/v1/authorize?provider=google&redirect_to=${redirectTo}`;
+  }
+
+  /**
+   * Captura el retorno OAuth (#access_token=...&refresh_token=...) desde Google / Magic Link
+   * y guarda la sesión del usuario limpiando los tokens de la URL.
+   */
+  async handleOAuthCallback() {
+    if (typeof window === 'undefined' || !this.isConfigured()) return false;
+    const hash = window.location.hash || '';
+    if (!hash.includes('access_token=')) return false;
+
+    const params = new URLSearchParams(hash.replace(/^#/, ''));
+    const accessToken = params.get('access_token');
+    const refreshToken = params.get('refresh_token');
+    if (!accessToken) return false;
+
+    try {
+      const res = await fetch(`${APP_CONFIG.SUPABASE_URL}/auth/v1/user`, {
+        headers: {
+          apikey: APP_CONFIG.SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${accessToken}`
+        }
+      });
+      if (!res.ok) return false;
+      const user = await res.json();
+      this._saveSession({
+        access_token: accessToken,
+        refresh_token: refreshToken,
+        user
+      });
+      window.history.replaceState(null, '', '#trails');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async signOut() {
     if (this.isConfigured() && this.getAccessToken()) {
       try {
