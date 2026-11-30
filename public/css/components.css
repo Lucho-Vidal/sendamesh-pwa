@@ -1088,6 +1088,10 @@
   gap: 8px;
 }
 
+.waze-nav-hud[hidden] {
+  display: none !important;
+}
+
 .waze-nav-hud.is-offtrail {
   border-color: var(--danger);
   background: var(--danger-soft);

@@ -553,4 +553,16 @@ async function boot() {
   await navigate(initialRoute);
 }
 
-boot();
+boot().catch((err) => {
+  console.error('Error al iniciar SendaMesh:', err);
+  const view = document.getElementById('app-view');
+  if (view) {
+    view.innerHTML = `
+      <div class="card" style="max-width:480px;margin:24px auto;text-align:center">
+        <h2 class="card-title">⚠️ Error al iniciar SendaMesh</h2>
+        <p class="muted small">${String(err?.message || err)}</p>
+        <button class="btn btn-primary" onclick="location.reload()">Recargar aplicación</button>
+      </div>
+    `;
+  }
+});

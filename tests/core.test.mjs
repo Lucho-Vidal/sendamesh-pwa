@@ -230,6 +230,7 @@ test('gpx-parser.js: extrae imágenes de Wikiloc (<link> y <desc><img>) y símbo
       <sym>Water</sym>
       <desc><![CDATA[Agua limpia <img src="https://s1.wklcdn.com/image_1.jpg" />]]></desc>
       <link href="https://s1.wklcdn.com/image_2.jpg"><type>image/jpeg</type></link>
+      <link href="https://es.wikiloc.com/rutas-senderismo/ejemplo-123" />
     </wpt>
     <trk><name>Ruta Wikiloc</name><trkseg><trkpt lat="-49.3314" lon="-72.8863"><ele>410</ele></trkpt></trkseg></trk>
   </gpx>`;
@@ -242,6 +243,7 @@ test('gpx-parser.js: extrae imágenes de Wikiloc (<link> y <desc><img>) y símbo
     'https://s1.wklcdn.com/image_1.jpg',
     'https://s1.wklcdn.com/image_2.jpg'
   ]);
+  assert.deepEqual(parsed.waypoints[0].links, ['https://es.wikiloc.com/rutas-senderismo/ejemplo-123']);
 });
 
 test('offline-tiles.js: límite 4000 tiles y corredor a lo largo del track usa menos tiles que cuadrado', () => {

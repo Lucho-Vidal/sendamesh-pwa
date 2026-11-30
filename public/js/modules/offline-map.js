@@ -548,17 +548,31 @@ export async function renderOfflineMap(container, { notify }) {
         .addTo(gpxLayer);
       trackBoundsMap.set(t.id, poly.getBounds());
     }
-    (t.waypoints || []).forEach((w) => {
+    (t.waypoints || []).forEach((w, wIdx) => {
       const emoji = waypointSymbolToEmoji(w.sym, w.name);
-      const photosHtml =
-        Array.isArray(w.images) && w.images.length > 0
-          ? `<div class="wpt-photo-grid">${w.images
-              .slice(0, 4)
+      const hasImages = Array.isArray(w.images) && w.images.length > 0;
+      const photosHtml = hasImages
+        ? `<div class="wpt-photo-grid">${w.images
+            .slice(0, 4)
+            .map(
+              (url) =>
+                `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(url)}" alt="${escapeHtml(w.name)}" loading="lazy" /></a>`
+            )
+            .join('')}</div>`
+        : '';
+      const linksHtml =
+        Array.isArray(w.links) && w.links.length > 0
+          ? `<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">${w.links
+              .slice(0, 2)
               .map(
-                (url) =>
-                  `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(url)}" alt="${escapeHtml(w.name)}" loading="lazy" /></a>`
+                (lnk) =>
+                  `<a class="btn btn-xs btn-outline" href="${escapeHtml(lnk)}" target="_blank" rel="noopener noreferrer">Ver en Wikiloc ↗</a>`
               )
               .join('')}</div>`
+          : '';
+      const noPhotoHint =
+        !hasImages && emoji === '📷'
+          ? `<div class="muted small" style="margin-top:4px">Este GPX de Wikiloc no incluyó la URL de la foto. Podés pegar el link o subir una imagen abajo.</div>`
           : '';
       const popupHtml = `
         <div class="wpt-popup">
@@ -566,13 +580,23 @@ export async function renderOfflineMap(container, { notify }) {
           ${w.ele ? `<div class="mono small">⛰️ ${Math.round(w.ele)} msnm</div>` : ''}
           ${w.desc ? `<div class="small" style="margin-top:4px">${escapeHtml(w.desc.slice(0, 180))}</div>` : ''}
           ${photosHtml}
+          ${linksHtml}
+          ${noPhotoHint}
+          <div style="margin-top:6px">
+            <button class="btn btn-xs btn-ghost" data-attach-wpt-photo="${t.id}:${wIdx}">📷 Adjuntar foto / URL</button>
+          </div>
         </div>
       `;
-      window.L.marker([w.lat, w.lon], {
+      const marker = window.L.marker([w.lat, w.lon], {
         icon: makeDivIcon(emoji, 'marker-neutral')
       })
         .bindPopup(popupHtml)
         .addTo(gpxLayer);
+
+      marker.on('popupopen', () => {
+        const btn = document.querySelector(`[data-attach-wpt-photo="${t.id}:${wIdx}"]`);
+        btn?.addEventListener('click', () => openAttachPhotoModal(t.id, wIdx));
+      });
     });
   });
   if (layerVisibility.gpx) gpxLayer.addTo(map);
@@ -881,6 +905,92 @@ export async function renderOfflineMap(container, { notify }) {
       renderOfflineMap(container, { notify });
     });
   });
+
+  // --- Adjuntar foto local o URL de imagen a un waypoint GPX (guardado offline en IndexedDB) ---
+  const openAttachPhotoModal = async (trackId, wptIdx) => {
+    const track = await db.get(STORES.GPX_TRACKS, trackId);
+    const wpt = track?.waypoints?.[wptIdx];
+    if (!track || !wpt) return;
+
+    const backdrop = document.getElementById('modal-backdrop');
+    const dialog = document.getElementById('modal-dialog');
+    if (!backdrop || !dialog) return;
+
+    dialog.innerHTML = `
+      <div class="card-header">
+        <h2 class="card-title">📷 Foto para "${escapeHtml(wpt.name)}"</h2>
+        <button class="btn btn-xs btn-ghost" id="ap-close">✕</button>
+      </div>
+      <p class="muted small">
+        Podés subir una foto desde tu teléfono/PC (se guarda comprimida en IndexedDB para verla 100% sin señal) o pegar el link directo de una imagen de Wikiloc (clic derecho en la foto de Wikiloc → <em>Copiar dirección de imagen</em>).
+      </p>
+      <form id="attach-photo-form" class="form-card" style="display:flex;flex-direction:column;gap:10px">
+        <label class="field">
+          <span>Subir foto desde tu dispositivo (offline)</span>
+          <input id="ap-file" type="file" accept="image/*" />
+        </label>
+        <label class="field">
+          <span>O pegar URL directa de imagen (ej. https://s1.wklcdn.com/...)</span>
+          <input id="ap-url" type="url" placeholder="https://..." />
+        </label>
+        <div class="action-row">
+          <button type="button" id="ap-cancel" class="btn btn-outline">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Guardar foto en waypoint</button>
+        </div>
+      </form>
+    `;
+    backdrop.hidden = false;
+
+    const closeAp = () => {
+      backdrop.hidden = true;
+    };
+    dialog.querySelector('#ap-close')?.addEventListener('click', closeAp);
+    dialog.querySelector('#ap-cancel')?.addEventListener('click', closeAp);
+
+    const fileToCompressedDataUrl = (file) =>
+      new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('No se pudo leer la imagen'));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => resolve(reader.result);
+          img.onload = () => {
+            const maxDim = 900;
+            const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.round(img.width * scale);
+            canvas.height = Math.round(img.height * scale);
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            resolve(canvas.toDataURL('image/jpeg', 0.78));
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+      });
+
+    dialog.querySelector('#attach-photo-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const file = dialog.querySelector('#ap-file')?.files?.[0];
+      const urlVal = dialog.querySelector('#ap-url')?.value?.trim();
+      if (!file && !urlVal) {
+        notify('Elegí una foto o pegá una URL de imagen', 'warning');
+        return;
+      }
+
+      try {
+        const finalSrc = file ? await fileToCompressedDataUrl(file) : urlVal;
+        if (!Array.isArray(wpt.images)) wpt.images = [];
+        wpt.images.push(finalSrc);
+        await db.put(STORES.GPX_TRACKS, track);
+        closeAp();
+        notify('¡Foto guardada en el waypoint!', 'success');
+        renderOfflineMap(container, { notify });
+      } catch (err) {
+        notify(err.message, 'error');
+      }
+    });
+  };
 
   // --- Modo Navegación estilo Waze (HUD + Brújula + Alerta de Desvío + Reporte Rápido) ---
   const hudEl = container.querySelector('#waze-nav-hud');

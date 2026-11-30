@@ -1,5 +1,5 @@
-/* SendaMesh Service Worker — Offline-First App Shell + Mapa Topográfico + Auto-Update */
-const APP_VERSION = 'sendamesh-v1.3.0';
+/* SendaMesh Service Worker — Offline-First App Shell + Network-First JS/CSS (sin Ctrl+F5) */
+const APP_VERSION = 'sendamesh-v1.3.1';
 const CACHE_NAME = `app-shell-${APP_VERSION}`;
 const TILE_CACHE_NAME = 'sendamesh-map-tiles-v1';
 
@@ -46,7 +46,6 @@ const APP_SHELL_ASSETS = [
   '/js/modules/offline-map.js'
 ];
 
-// Tile SVG liviano de respaldo cuando el usuario está offline fuera de la zona descargada
 const OFFLINE_GRID_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
   <rect width="256" height="256" fill="#EFECE4"/>
   <path d="M0 64H256M0 128H256M0 192H256M64 0V256M128 0V256M192 0V256" stroke="#DDD8CA" stroke-width="1"/>
@@ -56,20 +55,25 @@ const OFFLINE_GRID_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="256" he
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL_ASSETS))
+    caches
+      .open(CACHE_NAME)
+      .then((cache) => cache.addAll(APP_SHELL_ASSETS))
+      .then(() => self.skipWaiting())
   );
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
-        keys
-          // Preservar siempre TILE_CACHE_NAME al actualizar la app
-          .filter((key) => key.startsWith('app-shell-') && key !== CACHE_NAME)
-          .map((key) => caches.delete(key))
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((key) => key.startsWith('app-shell-') && key !== CACHE_NAME)
+            .map((key) => caches.delete(key))
+        )
       )
-    ).then(() => self.clients.claim())
+      .then(() => self.clients.claim())
   );
 });
 
@@ -111,39 +115,45 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // No interceptar llamadas a Supabase ni otras APIs externas dinámicas
+  // No interceptar llamadas a Supabase ni APIs externas
   if (url.origin !== self.location.origin) {
     return;
   }
 
-  // Navegación HTML: Network-First con fallback a caché offline
-  if (request.mode === 'navigate') {
+  // Assets inmutables (vendor Leaflet, íconos): Cache-First
+  if (
+    url.pathname.startsWith('/vendor/') ||
+    url.pathname.startsWith('/icons/') ||
+    url.pathname === '/favicon.svg'
+  ) {
     event.respondWith(
-      fetch(request)
-        .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy));
-          return response;
-        })
-        .catch(() => caches.match('/index.html'))
+      caches.match(request).then(
+        (cached) =>
+          cached ||
+          fetch(request).then((response) => {
+            if (response && response.status === 200) {
+              const copy = response.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+            }
+            return response;
+          })
+      )
     );
     return;
   }
 
-  // Assets estáticos del App Shell: Stale-While-Revalidate
+  // Navegación HTML, JS y CSS propios: Network-First con fallback offline
+  // Evita mezclar HTML nuevo con JS viejo en caché (no más pantalla en blanco / Ctrl+F5)
   event.respondWith(
-    caches.match(request).then((cached) => {
-      const networkFetch = fetch(request)
-        .then((response) => {
-          if (response && response.status === 200) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-          }
-          return response;
-        })
-        .catch(() => cached);
-
-      return cached || networkFetch;
-    })
+    fetch(request)
+      .then((response) => {
+        if (response && response.status === 200) {
+          const copy = response.clone();
+          const cacheKey = request.mode === 'navigate' ? '/index.html' : request;
+          caches.open(CACHE_NAME).then((cache) => cache.put(cacheKey, copy));
+        }
+        return response;
+      })
+      .catch(() => caches.match(request.mode === 'navigate' ? '/index.html' : request))
   );
 });

@@ -72,11 +72,20 @@ export function parseGPX(xmlText, fallbackName = 'Track importado') {
       const sym = wpt.querySelector('sym')?.textContent?.trim() || '';
 
       const images = new Set(extractImageUrlsFromText(rawDesc));
+      const links = new Set();
       wpt.querySelectorAll('link').forEach((lnk) => {
         const href = lnk.getAttribute('href')?.trim();
         const type = lnk.querySelector('type')?.textContent?.trim() || '';
-        if (href && (type.startsWith('image/') || IMAGE_EXT_REGEX.test(href) || href.includes('wklcdn.com'))) {
+        if (!href) return;
+        if (
+          type.startsWith('image/') ||
+          IMAGE_EXT_REGEX.test(href) ||
+          href.includes('wklcdn.com') ||
+          href.includes('/img/')
+        ) {
           images.add(href);
+        } else if (/^https?:\/\//i.test(href)) {
+          links.add(href);
         }
       });
 
@@ -88,7 +97,8 @@ export function parseGPX(xmlText, fallbackName = 'Track importado') {
           ele: Number.isNaN(ele) ? null : ele,
           desc: stripHtml(rawDesc),
           sym,
-          images: Array.from(images)
+          images: Array.from(images),
+          links: Array.from(links)
         });
       }
     });
@@ -126,14 +136,23 @@ export function parseGPX(xmlText, fallbackName = 'Track importado') {
       const sym = body.match(/<sym>([^<]+)<\/sym>/i)?.[1]?.trim() || '';
 
       const images = new Set(extractImageUrlsFromText(rawDesc));
+      const links = new Set();
       const linkRegex = /<link\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/link>|<link\b[^>]*href=["']([^"']+)["'][^>]*\/>/gi;
       let lm;
       while ((lm = linkRegex.exec(body)) !== null) {
         const href = (lm[1] || lm[3] || '').trim();
         const lBody = lm[2] || '';
         const isImgType = /<type>\s*image\//i.test(lBody);
-        if (href && (isImgType || IMAGE_EXT_REGEX.test(href) || href.includes('wklcdn.com'))) {
+        if (!href) continue;
+        if (
+          isImgType ||
+          IMAGE_EXT_REGEX.test(href) ||
+          href.includes('wklcdn.com') ||
+          href.includes('/img/')
+        ) {
           images.add(href);
+        } else if (/^https?:\/\//i.test(href)) {
+          links.add(href);
         }
       }
 
@@ -145,7 +164,8 @@ export function parseGPX(xmlText, fallbackName = 'Track importado') {
           ele: Number.isNaN(ele) ? null : ele,
           desc: stripHtml(rawDesc),
           sym,
-          images: Array.from(images)
+          images: Array.from(images),
+          links: Array.from(links)
         });
       }
     }
