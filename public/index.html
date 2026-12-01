@@ -3,11 +3,40 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>SendaMesh — Trekking, Radio VHF &amp; Mesh Offline</title>
+    <title>SendaMesh — Mapas Topográficos Offline, Trekking, Radio VHF y Mesh LoRa</title>
     <meta
       name="description"
-      content="PWA offline-first para montañistas: novedades de sendero, repetidoras VHF/UHF, radio Mesh LoRa, GPS de reloj BLE, plan de marcha con QR offline y logística."
+      content="App gratuita y offline para trekking y montañismo: mapas topográficos y satelitales sin señal, navegación de tracks GPX con brújula, novedades de senderos, repetidoras VHF/UHF, red Mesh LoRa y plan de rescate QR."
     />
+    <meta
+      name="keywords"
+      content="trekking offline, mapas topográficos offline, navegación GPX, montañismo Argentina, repetidoras VHF montaña, radio emergencia montaña, Meshtastic LoRa, senderismo sin señal, Patagonia trekking, SendaMesh"
+    />
+    <meta name="robots" content="index, follow" />
+    <meta name="author" content="SendaMesh" />
+    <link rel="canonical" href="https://sendamesh.web.app/" />
+
+    <!-- Open Graph (WhatsApp, Facebook, LinkedIn) -->
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="es_AR" />
+    <meta property="og:site_name" content="SendaMesh" />
+    <meta property="og:url" content="https://sendamesh.web.app/" />
+    <meta property="og:title" content="SendaMesh — Mapas Topográficos Offline, Trekking y Radio VHF/Mesh" />
+    <meta
+      property="og:description"
+      content="Tu copiloto colaborativo de montaña 100% offline: mapas descargables, navegación GPX con brújula y alerta de desvío, fuentes de agua, repetidoras VHF, red Mesh LoRa y plan de rescate."
+    />
+    <meta property="og:image" content="https://sendamesh.web.app/icons/icon-512.png" />
+
+    <!-- Twitter / X Cards -->
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="SendaMesh — Trekking, Mapas Offline y Radio VHF/Mesh" />
+    <meta
+      name="twitter:description"
+      content="Mapas topográficos sin señal, navegación GPX con brújula, repetidoras VHF y enlace Meshtastic LoRa en una PWA gratuita."
+    />
+    <meta name="twitter:image" content="https://sendamesh.web.app/icons/icon-512.png" />
+
     <meta name="theme-color" content="#1F5E48" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -27,6 +56,25 @@
     <link rel="stylesheet" href="/vendor/leaflet/leaflet.css" />
     <link rel="stylesheet" href="/css/main.css" />
     <link rel="stylesheet" href="/css/components.css" />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "SendaMesh",
+        "url": "https://sendamesh.web.app/",
+        "applicationCategory": "NavigationApplication",
+        "operatingSystem": "Android, iOS, Windows, macOS, Linux",
+        "inLanguage": "es-AR",
+        "isAccessibleForFree": true,
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "ARS"
+        },
+        "description": "Aplicación web progresiva offline-first para trekking y montañismo con mapas topográficos y satelitales descargables, navegación de tracks GPX con brújula, reportes de sendero, directorio de repetidoras VHF, red Mesh LoRa y logística de travesía."
+      }
+    </script>
   </head>
   <body>
     <!-- Banner de actualización automática de la PWA -->
@@ -97,7 +145,16 @@
         </button>
       </nav>
 
-      <main id="app-view" class="app-main" aria-live="polite"></main>
+      <main id="app-view" class="app-main" aria-live="polite">
+        <section class="view-section">
+          <article class="card home-hero">
+            <h1 class="home-title">SendaMesh — Tu copiloto colaborativo de senderos, radio VHF y red Mesh</h1>
+            <p class="home-lead">
+              App gratuita y 100% offline para trekking y montañismo: mapas topográficos y satelitales descargables, navegación sobre tracks GPX con brújula y alerta de desvío, novedades de fuentes de agua y peligros, directorio de repetidoras VHF/UHF, enlace Mesh LoRa, plan de marcha con código QR y checklist de mochila.
+            </p>
+          </article>
+        </section>
+      </main>
     </div>
 
     <!-- Modal genérico (GPS Reloj BLE, Cuenta Supabase, Guía Instalación iOS) -->

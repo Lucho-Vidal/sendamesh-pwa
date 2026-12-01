@@ -462,17 +462,17 @@ export async function renderOfflineMap(container, { notify }) {
           }
         </div>
 
-        <!-- Panel Importador de Tracks .GPX Offline + Navegación estilo Waze -->
+        <!-- Panel Importador de Tracks .GPX Offline + Navegación Guiada -->
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">🧵 Tracks .GPX Offline (Modo Waze)</h2>
+            <h2 class="card-title">🧵 Tracks .GPX Offline y Navegación</h2>
             <label class="btn btn-sm btn-accent" style="cursor:pointer">
               + Importar .GPX
               <input id="gpx-file-input" type="file" accept=".gpx,application/gpx+xml,text/xml" hidden />
             </label>
           </div>
           <p class="muted small">
-            Cargá un <code>.gpx</code> (ej. de <strong>Wikiloc</strong> con fotos y waypoints), tocá <strong>▶ Navegar</strong> para seguirlo con brújula y alerta de desvío, o <strong>⬇️ Corredor</strong> para bajar el mapa en detalle cumbre solo a lo largo de la senda.
+            Cargá un <code>.gpx</code> (ej. de <strong>Wikiloc</strong> con fotos y waypoints), tocá <strong>▶ Navegar ruta</strong> para seguirlo con brújula y alerta de desvío, o <strong>⬇️ Mapa del track</strong> para bajar el mapa en detalle cumbre solo a lo largo de la senda.
           </p>
 
           <div class="node-list">
@@ -509,7 +509,7 @@ export async function renderOfflineMap(container, { notify }) {
                     </div>
                     <div class="action-row" style="gap:6px">
                       <button class="btn btn-xs ${isNav ? 'btn-danger' : 'btn-primary'}" data-nav-track="${t.id}">
-                        ${isNav ? '⏹ Detener navegación' : '▶ Navegar (Waze)'}
+                        ${isNav ? '⏹ Detener navegación' : '▶ Navegar ruta'}
                       </button>
                       <button class="btn btn-xs btn-outline" data-corridor-track="${t.id}" title="Descargar mapa z11-15 solo en un corredor de ±1.5 km alrededor del track">
                         ⬇️ Mapa del track
@@ -1192,7 +1192,7 @@ export async function renderOfflineMap(container, { notify }) {
 
     dialog.innerHTML = `
       <div class="card-header">
-        <h2 class="card-title">📍 Reporte Rápido en Ruta (Waze)</h2>
+        <h2 class="card-title">📍 Reporte Rápido en Ruta</h2>
         <button class="btn btn-xs btn-ghost" id="qr-close">✕</button>
       </div>
       <div class="hint-box mono small">

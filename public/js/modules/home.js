@@ -13,9 +13,9 @@ export function renderHome(container, { openAuth, triggerInstall, navigateTo }) 
     <section class="view-section home-view">
       <div class="home-hero card">
         <div class="home-hero-badge">🏔️ PWA Offline-First · 100% Gratuita · Sin Publicidad</div>
-        <h1 class="home-title">Tu Waze de senderos, radio VHF y red Mesh — incluso sin señal</h1>
+        <h1 class="home-title">Tu copiloto colaborativo de senderos, radio VHF y red Mesh — incluso sin señal</h1>
         <p class="home-lead">
-          <strong>SendaMesh</strong> reúne en una sola app liviana todo lo que necesitás en la montaña: mapas topográficos descargables, navegación sobre tracks <code>.GPX</code> con brújula y alerta de desvío, novedades de agua/peligros, repetidoras VHF/LoRa y plan de rescate con QR offline.
+          <strong>SendaMesh</strong> reúne en una sola app liviana todo lo que necesitás en la montaña: mapas topográficos y satelitales descargables, navegación guiada sobre tracks <code>.GPX</code> con brújula y alerta de desvío, novedades comunitarias de agua y peligros, repetidoras VHF/LoRa y plan de rescate con QR offline.
         </p>
 
         <div class="home-cta-row">
@@ -46,7 +46,7 @@ export function renderHome(container, { openAuth, triggerInstall, navigateTo }) 
       <div class="card-grid">
         <article class="card home-feature-card">
           <div class="home-feat-icon">🗺️</div>
-          <h3 class="card-title">Mapa Topográfico Offline &amp; Modo Waze</h3>
+          <h3 class="card-title">Mapa Topográfico Offline &amp; Navegación GPX</h3>
           <p class="card-body muted">
             Descargá mapas OpenTopoMap/OSM por radio en km o a lo largo de tu track <code>.GPX</code>. Navegá con flecha de rumbo, brújula magnética, alerta de desvío (&gt; 45 m) y fotos de waypoints.
           </p>
