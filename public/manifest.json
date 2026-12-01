@@ -53,5 +53,15 @@
       "url": "/#dispatch",
       "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
     }
+  ],
+  "file_handlers": [
+    {
+      "action": "/#map",
+      "accept": {
+        "application/gpx+xml": [".gpx"],
+        "application/xml": [".gpx"],
+        "text/xml": [".gpx"]
+      }
+    }
   ]
 }

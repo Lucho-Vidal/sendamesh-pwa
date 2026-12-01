@@ -3,14 +3,16 @@
  * Selector de GPS Reloj BLE / Celular y Autenticación Supabase).
  */
 
+import { db, STORES } from './db/indexed-db.js';
 import { ensureSeedData } from './db/seed-data.js';
 import { syncEngine } from './db/sync-engine.js';
 import { supabase } from './services/supabase-client.js';
 import { gpsManager } from './services/gps-manager.js';
 import { formatCoords } from './utils/geo.js';
+import { parseGPX } from './utils/gpx-parser.js';
 import { renderHome } from './modules/home.js';
 import { renderTrailReports } from './modules/trail-reports.js';
-import { renderOfflineMap } from './modules/offline-map.js';
+import { renderOfflineMap, setPendingMapFocus } from './modules/offline-map.js';
 import { renderRadioDirectory } from './modules/radio-directory.js';
 import { renderDispatch } from './modules/dispatch.js';
 import { renderLogistics } from './modules/logistics.js';
@@ -563,6 +565,46 @@ function setupTheme() {
   });
 }
 
+function setupGPXFileHandler() {
+  if (!('launchQueue' in window)) return;
+  window.launchQueue.setConsumer(async (launchParams) => {
+    if (!launchParams?.files?.length) return;
+    let lastBounds = null;
+    let importedCount = 0;
+
+    for (const handle of launchParams.files) {
+      try {
+        const file = await handle.getFile();
+        if (!file.name.toLowerCase().endsWith('.gpx')) continue;
+        const text = await file.text();
+        const parsed = parseGPX(text, file.name.replace(/\.gpx$/i, ''));
+        await db.put(STORES.GPX_TRACKS, parsed);
+        if (parsed.bounds) lastBounds = parsed.bounds;
+        importedCount++;
+      } catch (err) {
+        notify(`Error abriendo GPX: ${err.message}`, 'error');
+      }
+    }
+
+    if (importedCount > 0) {
+      if (lastBounds) {
+        setPendingMapFocus({
+          lat: (lastBounds.north + lastBounds.south) / 2,
+          lon: (lastBounds.east + lastBounds.west) / 2,
+          zoom: 13
+        });
+      }
+      notify(
+        importedCount === 1
+          ? '¡Archivo .GPX abierto e importado al Mapa Offline!'
+          : `¡${importedCount} archivos .GPX importados al Mapa Offline!`,
+        'success'
+      );
+      navigate('map');
+    }
+  });
+}
+
 // --- Arranque ---
 async function boot() {
   setupTheme();
@@ -571,6 +613,7 @@ async function boot() {
   await ensureSeedData();
   await syncEngine.init();
   registerServiceWorker();
+  setupGPXFileHandler();
   if (oauthLoggedIn) {
     notify('¡Sesión iniciada con Google!', 'success');
   }
