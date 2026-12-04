@@ -77,6 +77,8 @@ let layerVisibility = { trails: true, radio: true, gpx: true, waymarked: false }
 let activeAbortController = null;
 let lastViewCenter = null;
 let lastViewZoom = null;
+let lastViewBearing = 0;
+let headingUpMode = false;
 let pendingMapFocus = null;
 let escHandler = null;
 let activeNavTrackId = null;
@@ -259,6 +261,9 @@ export async function renderOfflineMap(container, { notify }) {
   if (mapInstance) {
     lastViewCenter = mapInstance.getCenter();
     lastViewZoom = mapInstance.getZoom();
+    if (typeof mapInstance.getBearing === 'function') {
+      lastViewBearing = mapInstance.getBearing() || 0;
+    }
     mapInstance.remove();
     mapInstance = null;
   }
@@ -343,7 +348,7 @@ export async function renderOfflineMap(container, { notify }) {
         </span>
       </div>
 
-      <!-- Lienzo Leaflet (soporta modo pantalla completa + HUD Waze) -->
+      <!-- Lienzo Leaflet (soporta modo pantalla completa, rotación 360° y HUD Navegación) -->
       <div id="map-frame" class="map-frame card">
         <button id="btn-map-fs-overlay" class="map-fs-trigger" title="Ver mapa en pantalla completa" aria-label="Pantalla completa">
           ⛶ Pantalla completa
@@ -352,10 +357,21 @@ export async function renderOfflineMap(container, { notify }) {
           <button id="btn-fs-gps" class="btn btn-sm btn-primary">📍 Mi GPS</button>
           <button id="btn-fs-exit" class="btn btn-sm btn-accent">✕ Salir pantalla completa</button>
         </div>
+        <div class="map-rotate-bar" role="group" aria-label="Rotación 360° del mapa">
+          <button id="btn-rot-left" class="rot-btn" title="Girar mapa -15° (o usar dos dedos / Shift+Alt+arrastre)">⟲</button>
+          <button id="btn-rot-north" class="rot-btn" title="Volver el Norte arriba (0°)">
+            <span id="rot-north-arrow" class="rot-north-arrow" style="transform:rotate(${Math.round(lastViewBearing)}deg)">▲</span>
+            <span id="rot-angle-label">${Math.round(((lastViewBearing % 360) + 360) % 360)}°</span>
+          </button>
+          <button id="btn-rot-right" class="rot-btn" title="Girar mapa +15°">⟳</button>
+          <button id="btn-rot-heading-up" class="rot-btn ${headingUpMode ? 'active' : ''}" title="Girar mapa automáticamente con la brújula del teléfono">
+            🧭 Auto
+          </button>
+        </div>
         <div id="waze-nav-hud" class="waze-nav-hud" hidden></div>
         <div id="sendamesh-leaflet-map" class="leaflet-canvas" aria-label="Mapa topográfico interactivo"></div>
         <div class="map-statusbar mono small">
-          <span id="map-cursor-info">Tocá cualquier punto del mapa para medir distancia y rumbo desde tu GPS</span>
+          <span id="map-cursor-info">Tocá cualquier punto para medir · Girá 360° con 2 dedos o Shift+Alt+arrastre</span>
           <span id="map-zoom-info">Zoom: ${lastViewZoom ?? (gps.hasRealFix ? 13 : 5)}</span>
         </div>
       </div>
@@ -542,9 +558,74 @@ export async function renderOfflineMap(container, { notify }) {
     zoomControl: true,
     scrollWheelZoom: true,
     maxZoom: 19,
-    preferCanvas: true
+    preferCanvas: true,
+    rotate: true,
+    bearing: lastViewBearing,
+    touchRotate: true,
+    shiftKeyRotate: true,
+    rotateControl: false
   }).setView([startLat, startLon], startZoom);
   mapInstance = map;
+
+  // Sincronización de indicadores de rotación 360° (dos dedos, Shift+Alt o botones)
+  const rotArrowEl = container.querySelector('#rot-north-arrow');
+  const rotAngleEl = container.querySelector('#rot-angle-label');
+  const btnHeadingUp = container.querySelector('#btn-rot-heading-up');
+
+  const syncBearingUi = () => {
+    const raw = typeof map.getBearing === 'function' ? map.getBearing() || 0 : 0;
+    lastViewBearing = raw;
+    const norm = Math.round(((raw % 360) + 360) % 360);
+    if (rotArrowEl) rotArrowEl.style.transform = `rotate(${raw}deg)`;
+    if (rotAngleEl) rotAngleEl.textContent = `${norm}°`;
+  };
+
+  map.on('rotate', syncBearingUi);
+  syncBearingUi();
+
+  container.querySelector('#btn-rot-left')?.addEventListener('click', () => {
+    headingUpMode = false;
+    btnHeadingUp?.classList.remove('active');
+    if (typeof map.setBearing === 'function') {
+      map.setBearing((map.getBearing() || 0) - 15);
+      syncBearingUi();
+    }
+  });
+
+  container.querySelector('#btn-rot-right')?.addEventListener('click', () => {
+    headingUpMode = false;
+    btnHeadingUp?.classList.remove('active');
+    if (typeof map.setBearing === 'function') {
+      map.setBearing((map.getBearing() || 0) + 15);
+      syncBearingUi();
+    }
+  });
+
+  container.querySelector('#btn-rot-north')?.addEventListener('click', () => {
+    headingUpMode = false;
+    btnHeadingUp?.classList.remove('active');
+    if (typeof map.setBearing === 'function') {
+      map.setBearing(0);
+      syncBearingUi();
+    }
+  });
+
+  btnHeadingUp?.addEventListener('click', async () => {
+    if (headingUpMode) {
+      headingUpMode = false;
+      btnHeadingUp.classList.remove('active');
+      notify('Rotación automática con brújula desactivada', 'info');
+      return;
+    }
+    try {
+      await compass.start();
+      headingUpMode = true;
+      btnHeadingUp.classList.add('active');
+      notify('Modo Rumbo Arriba activo — el mapa gira con la brújula del teléfono', 'success');
+    } catch (err) {
+      notify(err.message, 'warning');
+    }
+  });
 
   let provider = TILE_PROVIDERS[currentProviderId] || TILE_PROVIDERS.opentopomap;
   let baseLayer = createOfflineTileLayer(provider).addTo(map);
@@ -1366,7 +1447,11 @@ export async function renderOfflineMap(container, { notify }) {
     });
   };
 
-  compassListener = () => {
+  compassListener = (e) => {
+    if (headingUpMode && typeof map.setBearing === 'function' && typeof e?.detail?.heading === 'number') {
+      map.setBearing(-e.detail.heading);
+      syncBearingUi();
+    }
     if (activeNavTrackId) renderWazeHud();
   };
   window.addEventListener('sendamesh:compass-updated', compassListener);

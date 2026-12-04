@@ -1,5 +1,5 @@
 /* SendaMesh Service Worker — Offline-First App Shell + Network-First JS/CSS (sin Ctrl+F5) */
-const APP_VERSION = 'sendamesh-v1.5.3';
+const APP_VERSION = 'sendamesh-v1.6.0';
 const CACHE_NAME = `app-shell-${APP_VERSION}`;
 const TILE_CACHE_NAME = 'sendamesh-map-tiles-v1';
 
@@ -25,6 +25,7 @@ const APP_SHELL_ASSETS = [
   '/icons/icon-512.png',
   '/vendor/leaflet/leaflet.css',
   '/vendor/leaflet/leaflet.js',
+  '/vendor/leaflet/leaflet-rotate.js',
   '/css/main.css',
   '/css/components.css',
   '/js/config.js',

@@ -1262,3 +1262,54 @@
   width: auto !important;
   height: auto !important;
 }
+
+/* Barra flotante de rotación 360° y brújula Norte sobre el mapa */
+.map-rotate-bar {
+  position: absolute;
+  top: 56px;
+  right: 12px;
+  z-index: 450;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 4px;
+  box-shadow: var(--shadow-md);
+}
+
+.map-frame.is-fullscreen .map-rotate-bar {
+  top: calc(56px + env(safe-area-inset-top, 0px));
+}
+
+.rot-btn {
+  border: none;
+  background: var(--surface-alt);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.rot-btn:hover {
+  background: var(--border);
+}
+
+.rot-btn.active {
+  background: var(--primary);
+  color: #ffffff;
+}
+
+.rot-north-arrow {
+  display: inline-block;
+  color: var(--accent);
+  font-weight: 900;
+  transition: transform 0.15s ease;
+}
